@@ -1,5 +1,6 @@
 const assert = require("assert");
-const { fhClassifyFileInput, fhCleanLabel, fhIsMeaningfulLabel, fhPickLabel, fhSubmissionByUrl } = require("../extension/content/form-helpers.js");
+const { JSDOM } = require("jsdom");
+const { fhClassifyFileInput, fhCleanLabel, fhIsMeaningfulLabel, fhPickLabel, fhSubmissionByUrl, fhDeepQueryAll, fhGetApplicationScope } = require("../extension/content/form-helpers.js");
 
 console.log("▶ Testing form helpers (file-input classifier, labels, submission URLs)...");
 
@@ -63,6 +64,34 @@ for (const u of ["https://a.com/jobs/1/apply", "https://a.com/success-stories", 
 
   const allHidden = scope(`<div style="display:none">${form("a", 5)}${form("b", 8)}</div>`);
   assert.strictEqual(allHidden.id, "b", "all hidden: fall back to the best-scoring form");
+}
+
+// Deep query pierces open shadow roots (portal / shadow-hosted modal layers, TODO-2026-11-17 #1).
+{
+  const dom = new JSDOM(`<body><div id="host"></div></body>`);
+  const host = dom.window.document.getElementById("host");
+  const sr = host.attachShadow({ mode: "open" });
+  const inputs = ["s1", "s2", "s3"].map((id) => {
+    const i = dom.window.document.createElement("input");
+    i.id = id; i.name = id; i.type = "text";
+    return i;
+  });
+  const wrap = dom.window.document.createElement("div");
+  sr.appendChild(wrap);
+  inputs.forEach((i) => wrap.appendChild(i));
+  const deep = fhDeepQueryAll(sr, "input");
+  assert.deepStrictEqual(deep.map((f) => f.id), ["s1", "s2", "s3"], "deep query pierces the shadow root");
+  // starting from the DOCUMENT: the (non-matching) shadow host must still be walked into
+  const fromDoc = fhDeepQueryAll(dom.window.document, "input");
+  assert.deepStrictEqual(fromDoc.map((f) => f.id), ["s1", "s2", "s3"], "deep query from document reaches shadow fields");
+  // a dialog hosted inside a shadow root is found as the application scope, and contains its fields
+  const dlg = dom.window.document.createElement("div");
+  dlg.setAttribute("role", "dialog");
+  sr.appendChild(dlg);
+  inputs.forEach((i) => dlg.appendChild(i));
+  const scope = fhGetApplicationScope(dom.window.document);
+  assert.strictEqual(scope, dlg, "shadow-hosted dialog is the scope");
+  assert.strictEqual(require("../extension/content/form-helpers.js").fhDeepContains(scope, inputs[0]), true);
 }
 
 console.log("✔ Form helpers tests passed!");

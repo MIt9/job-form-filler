@@ -50,4 +50,11 @@ function classifyQuestionKind(label) {
   return "factual";
 }
 
-module.exports = { isHumanRequiredQuestion, classifyQuestionKind };
+// A multi-select whose options are statements about the candidate's experience ("I have used AI daily"):
+// there is no value in the profile that answers it, so it is always the candidate's call (TODO-2026-11-17 #6).
+function isExperienceMultiSelect(q) {
+  if (!q || q.type !== "checkbox-group" || !Array.isArray(q.options) || q.options.length < 2) return false;
+  return q.options.some((o) => /\b(experience|experienced|familiar|proficient|worked with|used|i have|i've|i am|i use)\b/i.test(String(o)));
+}
+
+module.exports = { isHumanRequiredQuestion, classifyQuestionKind, isExperienceMultiSelect };

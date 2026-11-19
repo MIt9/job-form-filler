@@ -4,7 +4,7 @@
  */
 
 importScripts("../shared/default-profile.js"); // mergeProfile, PROFILE_FIELDS
-importScripts("../shared/tab-pick.js"); // jffPickBestTab
+importScripts("../shared/tab-pick.js"); // jffPickBestTab, jffChooseDefaultTab
 
 const BRIDGE_WS_URL = "ws://127.0.0.1:8765/ws";
 const BRIDGE_HTTP_URL = "http://127.0.0.1:8765/api";
@@ -13,6 +13,55 @@ let ws = null;
 let isConnected = false;
 let isConnecting = false;
 let lastOpenedTabId = null;
+
+// use_tab pin (TODO-2026-11-17 #7): kept in storage.session-like local storage so a service-worker restart
+// does not lose it. Cleared by clear_tab or when the tab closes.
+const PINNED_TAB_KEY = "jff_pinnedTabId";
+// storage.session survives a service-worker restart but not a browser restart (Chrome reuses tab ids then).
+const pinStore = () => chrome.storage.session || chrome.storage.local;
+const getPinnedTabId = async () => (await pinStore().get(PINNED_TAB_KEY))[PINNED_TAB_KEY] ?? null;
+const setPinnedTabId = (id) => (id == null ? pinStore().remove(PINNED_TAB_KEY) : pinStore().set({ [PINNED_TAB_KEY]: id }));
+chrome.tabs.onRemoved.addListener(async (id) => { if ((await getPinnedTabId()) === id) await setPinnedTabId(null); });
+
+// opener of tabs opened by a click on a page (DOU goto -> ATS): onCreated is the only place openerTabId is reliable.
+const openerOf = new Map();
+chrome.tabs.onCreated.addListener((tab) => { if (tab.openerTabId != null) openerOf.set(tab.id, tab.openerTabId); });
+chrome.tabs.onRemoved.addListener((id) => openerOf.delete(id));
+
+const isWebUrl = (u) => /^https?:\/\//i.test(u || "");
+async function hasHostAccess(url) {
+  try { return await chrome.permissions.contains({ origins: [`${new URL(url).origin}/*`] }); } catch (e) { return false; }
+}
+// Probes every frame of a tab (embedded Greenhouse/Lever/Workable forms live in iframes) without injecting
+// anything: a tab without the content script or host permission simply answers "no". 400 ms cap per tab.
+async function probeHasForm(tabId) {
+  let frameIds = [0];
+  try {
+    const frames = await chrome.webNavigation?.getAllFrames?.({ tabId });
+    if (frames?.length) frameIds = frames.map((f) => f.frameId);
+  } catch (e) {}
+  const one = (frameId) => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 400);
+    try {
+      chrome.tabs.sendMessage(tabId, { action: "HAS_FORM" }, { frameId }, (res) => {
+        clearTimeout(timer);
+        resolve(!chrome.runtime.lastError && !!res?.hasForm);
+      });
+    } catch (e) { clearTimeout(timer); resolve(false); }
+  });
+  return (await Promise.all(frameIds.map(one))).some(Boolean);
+}
+// Only tabs on hosts the user granted are listed or read (mail, bank... stay invisible). Probed in parallel.
+async function listAccessibleTabs() {
+  const all = (await chrome.tabs.query({})).filter((t) => isWebUrl(t.url));
+  const rows = await Promise.all(all.map(async (t) => {
+    if (!(await hasHostAccess(t.url))) return null;
+    let host = "";
+    try { host = new URL(t.url).host; } catch (e) {}
+    return { tabId: t.id, windowId: t.windowId, url: t.url, title: t.title || "", host, hasAccess: true, hasForm: await probeHasForm(t.id), openerTabId: t.openerTabId ?? openerOf.get(t.id) ?? null, active: !!t.active };
+  }));
+  return rows.filter(Boolean);
+}
 
 // open_job_url tabs live in a dedicated window so they don't clutter the user's own window.
 // The window opens unfocused; "Find tab" in the popup (or focus_tab) brings it forward.
@@ -305,18 +354,46 @@ async function handleBridgeMessage(message) {
   const { command, requestId, payload } = message;
 
   const p = message.payload || {};
+  // Every tab-targeted answer says which tab it was applied to (object answers only; arrays stay arrays).
+  let targetTab = null;
+  const sendBridgeResponse = (rid, r) => {
+    const d = r && r.data;
+    if (targetTab && d && typeof d === "object" && !Array.isArray(d) && d.tabId == null) {
+      r = { ...r, data: { ...d, tabId: targetTab.id, tabUrl: targetTab.url } };
+    }
+    return sendBridgeResponseRaw(rid, r);
+  };
   // Resolve target tab: explicit tabId wins; otherwise fall back to the OS-active tab.
+  // Order: explicit tabId > use_tab pin > newest tab holding a form > OS-active tab.
   let activeTab = null;
+  const TAB_FREE = ["GET_PROFILE", "SET_PROFILE", "OPEN_JOB_URL", "FOCUS_TAB", "CHECK_ACCESS", "LIST_TABS", "USE_TAB", "CLEAR_TAB", "ATTACH_RESUME", "GET_GRANTED_HOSTS"];
   if (p.tabId != null) {
-    try { activeTab = await chrome.tabs.get(Number(payload.tabId)); } catch (e) { activeTab = null; }
+    try { activeTab = await chrome.tabs.get(Number(p.tabId)); } catch (e) { activeTab = null; }
   }
-  if (!activeTab) {
+  if (!activeTab && !TAB_FREE.includes(command)) {
+    const pinned = await getPinnedTabId();
+    if (pinned != null) {
+      try {
+        activeTab = await chrome.tabs.get(pinned);
+        if (!isWebUrl(activeTab.url) || !(await hasHostAccess(activeTab.url))) { activeTab = null; await setPinnedTabId(null); }
+      } catch (e) { await setPinnedTabId(null); }
+    }
+  }
+  if (!activeTab && !TAB_FREE.includes(command)) {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    activeTab = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0] || null;
+    const active = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0] || null;
+    // The focused tab wins when it is readable and holds a form (any frame); only otherwise the newest form tab.
+    if (active && isWebUrl(active.url) && (await hasHostAccess(active.url)) && (await probeHasForm(active.id))) {
+      activeTab = active;
+    } else {
+      const accessible = await listAccessibleTabs();
+      activeTab = jffChooseDefaultTab(accessible.map((t) => ({ id: t.tabId, url: t.url })), accessible.filter((t) => t.hasForm).map((t) => t.tabId), active);
+      if (activeTab && activeTab !== active) { try { activeTab = await chrome.tabs.get(activeTab.id); } catch (e) { activeTab = active; } }
+    }
   }
-
+  if (!TAB_FREE.includes(command)) targetTab = activeTab;
   // Profile and tab navigation commands don't need a pre-existing active tab.
-  if (!activeTab?.id && !["GET_PROFILE", "SET_PROFILE", "OPEN_JOB_URL", "FOCUS_TAB", "CHECK_ACCESS"].includes(command)) {
+  if (!activeTab?.id && !TAB_FREE.includes(command)) {
     let hint = "No active tab found in Chrome";
     try {
       const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -339,7 +416,28 @@ async function handleBridgeMessage(message) {
       }
 
       const cleanUrl = url.trim();
-      const tab = await openInJffWindow(cleanUrl);
+      let tab = null;
+      if (payload.reuseHost) {
+        // Reuse only tabs in the dedicated JFF window, and never navigate one that holds a form
+        // (a half-filled application of another company on the same ATS host would be lost).
+        const bare = (u) => String(u || "").split("#")[0];
+        let host = "";
+        try { host = new URL(cleanUrl).host; } catch (e) {}
+        const { [JFF_WINDOW_KEY]: winId } = await chrome.storage.local.get(JFF_WINDOW_KEY);
+        const mine = winId != null ? await chrome.tabs.query({ windowId: winId }) : [];
+        const sameHost = mine.filter((t) => { try { return isWebUrl(t.url) && new URL(t.url).host === host; } catch (e) { return false; } });
+        const exact = sameHost.find((t) => bare(t.url) === bare(cleanUrl));
+        if (exact) {
+          tab = { ...(await chrome.tabs.update(exact.id, { active: true })), reused: true };
+        } else {
+          for (const t of sameHost.sort((x, y) => y.id - x.id)) {
+            if (await probeHasForm(t.id)) continue;
+            tab = { ...(await chrome.tabs.update(t.id, { url: cleanUrl, active: true })), reused: false };
+            break;
+          }
+        }
+      }
+      if (!tab) tab = await openInJffWindow(cleanUrl);
 
       if (!tab.reused) await waitForTabComplete(tab.id, 15000);
       lastOpenedTabId = tab.id;
@@ -359,6 +457,34 @@ async function handleBridgeMessage(message) {
           reused: !!tab.reused
         }
       });
+    } else if (command === "LIST_TABS") {
+      sendBridgeResponse(requestId, { success: true, data: { tabs: await listAccessibleTabs(), pinnedTabId: await getPinnedTabId() } });
+      return;
+    } else if (command === "USE_TAB") {
+      const { tabId, urlContains } = payload || {};
+      let target = null;
+      if (tabId != null) {
+        try { target = await chrome.tabs.get(Number(tabId)); } catch (e) {}
+      } else if (urlContains) {
+        const needle = String(urlContains).toLowerCase();
+        const hits = (await listAccessibleTabs()).filter((t) => t.url.toLowerCase().includes(needle));
+        const best = hits.length ? hits.reduce((b, t) => (t.tabId > b.tabId ? t : b)) : null;
+        if (best) target = await chrome.tabs.get(best.tabId).catch(() => null);
+      } else {
+        sendBridgeResponse(requestId, { error: "Either tabId or urlContains must be provided" });
+        return;
+      }
+      if (!target || !isWebUrl(target.url) || !(await hasHostAccess(target.url))) {
+        sendBridgeResponse(requestId, { error: "No accessible tab found (it must be an http(s) tab on a host the extension was allowed). Call list_tabs." });
+        return;
+      }
+      await setPinnedTabId(target.id);
+      sendBridgeResponse(requestId, { success: true, data: { pinned: true, tabId: target.id, url: target.url, title: target.title || "" } });
+      return;
+    } else if (command === "CLEAR_TAB") {
+      await setPinnedTabId(null);
+      sendBridgeResponse(requestId, { success: true, data: { pinned: false } });
+      return;
     } else if (command === "CHECK_ACCESS") {
       const { url } = payload || {};
       let host = "";
@@ -470,6 +596,7 @@ async function handleBridgeMessage(message) {
           missingProfile: pick("missingProfile"),
           failed: pick("failed"),
           refilled: pick("refilled"),
+          needsHumanDecision: pick("needsHumanDecision"),
           resume: (await chrome.storage.local.get("resumeFile")).resumeFile?.base64 ? "attached" : "failed(no resume uploaded)"
         }
       });
@@ -513,7 +640,7 @@ async function handleBridgeMessage(message) {
         maxValueLength: payload?.maxValueLength || 120,
         includeEmpty: payload?.includeEmpty !== false
       });
-      sendBridgeResponse(requestId, { success: true, data: results.flatMap((r) => r.fields || []) });
+      sendBridgeResponse(requestId, { success: true, data: { fields: results.flatMap((r) => r.fields || []) } });
     } else if (command === "CLICK_BUTTON") {
       const results = await broadcastToAllFrames(activeTab, {
         action: "CLICK_BUTTON",
@@ -564,7 +691,7 @@ async function handleBridgeMessage(message) {
 }
 
 // Send reply back to bridge
-function sendBridgeResponse(requestId, data) {
+function sendBridgeResponseRaw(requestId, data) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ requestId, response: data }));
   }

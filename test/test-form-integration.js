@@ -25,6 +25,7 @@ function load(html, url = "https://example.com/apply") {
       }
     }
   };
+  w.structuredClone = structuredClone; // jsdom lacks it; withLocale needs it
   // jsdom lacks innerText and CSS.escape.
   Object.defineProperty(w.HTMLElement.prototype, "innerText", {
     get() { return this.textContent; },
@@ -82,6 +83,49 @@ function load(html, url = "https://example.com/apply") {
     const { fields } = await p.send({ action: "GET_FORM_STATE", maxValueLength: 50, includeEmpty: true });
     const labels = fields.map((f) => f.label);
     assert(!labels.some((l) => /^(color|font family|opacity)$/i.test(l)), `video player settings must be excluded, got ${JSON.stringify(labels)}`);
+    p.close();
+  }
+
+  // 1c) LinkedIn Easy Apply modal (TODO-2026-11-17 #1): the opener opens a dialog; fields inside it are scanned,
+  //     "Next" advances inside the modal, the final "Submit application" is refused.
+  {
+    const p = load(`<body>
+      <main><h1>Senior Software Engineer</h1><p>We are hiring a senior engineer...</p></main>
+      <div id="easy-modal" role="dialog" aria-modal="true">
+        <h2>Easy Apply</h2>
+        <label for="fn">First name</label><input id="fn" name="first_name">
+        <label for="ln">Last name</label><input id="ln" name="last_name">
+        <label for="em">Email</label><input id="em" type="email" name="email">
+        <button type="button" id="next">Next</button>
+        <button type="submit" id="sub">Submit application</button>
+      </div>
+      <label><input type="checkbox" name="alert">Set alert for similar jobs</label>
+    </body>`, "https://www.linkedin.com/jobs/123456/senior-software-engineer");
+    const { fields } = await p.send({ action: "GET_FORM_STATE", maxValueLength: 50, includeEmpty: true });
+    const labels = fields.map((f) => f.label);
+    assert(labels.includes("First name") && labels.includes("Email") && labels.includes("Last name"), `modal fields scanned, got ${JSON.stringify(labels)}`);
+    assert(!labels.some((l) => /alert/i.test(l)), `page chrome must not leak into the scan, got ${JSON.stringify(labels)}`);
+    const next = await p.send({ action: "CLICK_BUTTON", text: "Next" });
+    assert.strictEqual(next.success, true, `Next must advance inside the modal: ${JSON.stringify(next)}`);
+    assert.strictEqual((await p.send({ action: "CLICK_BUTTON", text: "Submit application" })).denied, true, "final Submit must stay refused");
+    p.close();
+  }
+
+  // 1d) Country autofill: an English form gets the canonical English country name; localized spellings
+  //     never win there (TODO-2026-11-17 #2).
+  {
+    const p = load(`<body><form>
+      <input id="fn" name="first_name"><label for="em">Email</label><input id="em" type="email" name="email">
+      <label for="country">Country</label><input id="country" role="combobox" aria-controls="country-list" aria-expanded="false">
+      <div id="country-list" role="listbox">
+        <div role="option">Ukraina</div><div role="option">Ukraine</div><div role="option">United States</div>
+      </div>
+      <button type="submit">Submit</button>
+    </form></body>`, "https://www.linkedin.com/jobs/123456/senior-software-engineer");
+    const report = await p.send({ action: "AUTOFILL_STATIC", candidateData: { personal: { firstName: "Dmytro", email: "d@example.com", country: "Ukraine" }, localized: { en: { personal: { country: "Ukraina" } } } } });
+    const state = (await p.send({ action: "GET_FORM_STATE", maxValueLength: 50, includeEmpty: true })).fields;
+    const countryField = state.find((f) => /countr/i.test(f.label));
+    assert(countryField && countryField.value === "Ukraine", `English form must get canonical country, got ${JSON.stringify(countryField && countryField.value)} (report: ${JSON.stringify(report)})`);
     p.close();
   }
 
@@ -214,6 +258,98 @@ function load(html, url = "https://example.com/apply") {
     assert.strictEqual(byText.isSubmitted, true);
     assert.strictEqual(byText.matchedBy, "text");
     text.close();
+  }
+
+  // 1f) intl-tel-input (Recruitee): the widget shows +376 -> autofill selects +380 (Ukraine) in its list.
+  {
+    const mk = () => load(`<body><form>
+      <label for="fn">First name</label><input id="fn" name="first_name">
+      <label for="em">Email</label><input id="em" type="email" name="email">
+      <div class="iti">
+        <button type="button" class="iti__selected-country"><span class="iti__selected-dial-code">+376</span></button>
+        <ul class="iti__country-list"><li data-dial-code="376">Andorra +376</li><li data-dial-code="380" id="ua">Ukraine +380</li></ul>
+        <label for="ph">Phone</label><input id="ph" type="tel" name="phone">
+      </div></form></body>`);
+    const data = { personal: { firstName: "D", email: "d@example.com", phone: "+380 50 123 4567", phoneCountryCode: "+380", country: "Ukraine" } };
+    let p = mk();
+    p.document.getElementById("ua").addEventListener("click", () => { p.document.querySelector(".iti__selected-dial-code").textContent = "+380"; });
+    await p.send({ action: "AUTOFILL_STATIC", candidateData: data });
+    assert.strictEqual(p.document.querySelector(".iti__selected-dial-code").textContent, "+380", "dial code picked from the widget list");
+    p.close();
+    // list click does not take: fall back to the full +380 number in the tel input
+    p = mk();
+    await p.send({ action: "AUTOFILL_STATIC", candidateData: data });
+    assert(/^\+380\d+$/.test(p.document.getElementById("ph").value), `full number fallback, got ${p.document.getElementById("ph").value}`);
+    p.close();
+  }
+
+  // 1g) englishLevel picks the closest option; a typed text field with a stale value is overwritten, not "failed";
+  //     work authorization is left to the human while the location is "Other"; pre-ticked boxes are flagged;
+  //     the variant's saved-resume card is clicked.
+  {
+    const p = load(`<body><div role="dialog" aria-modal="true"><form>
+      <label for="fn">First name</label><input id="fn" name="first_name">
+      <label for="em">Email</label><input id="em" type="email" name="email">
+      <label for="el">What is your English proficiency?</label>
+      <select id="el" name="english"><option value="">Select</option><option>Basic</option><option>Intermediate</option><option>Upper-Intermediate</option><option>Fluent</option></select>
+      <label for="loc">Primary work location</label>
+      <select id="loc" name="loc"><option value="">Select</option><option selected>Other</option><option>Ukraine</option></select>
+      <label for="wa">Are you authorized to work in the selected location?</label>
+      <select id="wa" name="wa"><option value="">Select</option><option>Yes</option><option>No</option></select>
+      <label for="country">Country</label><input id="country" name="country" value="Ukraina">
+      <label><input type="checkbox" id="follow" name="follow" checked> Follow company</label>
+      <div class="card" id="card-a">resume-dmytro-bilukha.pdf</div>
+      <div class="card" id="card-b">Dmytro-Bilukha-Lead.pdf</div>
+    </form></div></body>`);
+    let clicked = null;
+    for (const c of p.document.querySelectorAll(".card")) c.addEventListener("click", () => { clicked = c.id; });
+    const report = await p.send({ action: "AUTOFILL_STATIC", activeProfileKey: "lead", candidateData: {
+      personal: { firstName: "D", email: "d@example.com" }, work: { englishLevel: "Upper-Intermediate (B2)" }, legal: { authorizedToWork: true },
+      profiles: { lead: { title: "Lead", resumeFileName: "Dmytro-Bilukha-Lead.pdf" } }
+    } });
+    assert.strictEqual(p.document.getElementById("el").value, "Upper-Intermediate", "closest English level, not the first substring");
+    assert.strictEqual(p.document.getElementById("wa").value, "", "authorization not auto-answered while location is Other");
+    assert(report.needsHumanDecision.some((x) => /authorized/i.test(x.label)), `needsHumanDecision: ${JSON.stringify(report.needsHumanDecision)}`);
+    assert.strictEqual(clicked, "card-b", "saved resume card named by resumeFileName is clicked");
+    const state = (await p.send({ action: "GET_FORM_STATE", maxValueLength: 50, includeEmpty: true })).fields;
+    assert.strictEqual(state.find((f) => /follow/i.test(f.label)).needsHumanDecision, true, "pre-ticked checkbox flagged");
+    const fill = await p.send({ action: "INJECT_AI_ANSWERS", answers: { Country: "Ukraine", country: "Ukraine" } });
+    assert.deepStrictEqual(Array.from(fill.failed), [], `overwriting a stale value must not fail: ${JSON.stringify(fill)}`);
+    assert.strictEqual(p.document.getElementById("country").value, "Ukraine");
+    p.close();
+  }
+
+  // 1e) Salary (TODO-2026-11-17 #3): per-profile value, number inputs get ONLY a number in the label's unit.
+  {
+    const html = `<body><form>
+      <label for="fn">First name</label><input id="fn" name="first_name">
+      <label for="em">Email</label><input id="em" type="email" name="email">
+      <label for="sa">Expected annual salary (USD)</label><input id="sa" type="number" name="salary_annual">
+      <label for="sm">Expected monthly salary</label><input id="sm" type="number" name="salary_monthly">
+      <label for="st">Salary expectation</label><input id="st" type="text" name="salary_text">
+    </form></body>`;
+    const data = {
+      personal: { firstName: "D", email: "d@example.com" },
+      work: { salaryExpectation: "$3,500 per month (B2B contractor)" },
+      profiles: { lead: { title: "Lead", salaryExpectation: "$5,000 per month (B2B contractor)" }, ic: { title: "IC" } }
+    };
+    const run = async (profileKey) => {
+      const p = load(html);
+      const report = await p.send({ action: "AUTOFILL_STATIC", candidateData: data, activeProfileKey: profileKey });
+      const v = (id) => p.document.getElementById(id).value;
+      const out = { annual: v("sa"), monthly: v("sm"), text: v("st"), report };
+      p.close();
+      return out;
+    };
+    let r = await run("ic"); // no own salary -> global $3,500/month
+    assert.strictEqual(r.annual, "42000", `annual number = monthly*12, got ${r.annual}`);
+    assert.strictEqual(r.monthly, "3500");
+    assert.strictEqual(r.text, "$3,500 per month (B2B contractor)");
+    r = await run("lead"); // own $5,000/month
+    assert.strictEqual(r.annual, "60000", `lead annual, got ${r.annual}`);
+    assert.strictEqual(r.monthly, "5000");
+    assert(r.text.startsWith("$5,000"), `lead text, got ${r.text}`);
+    assert(r.report.filled.some((f) => f.key === "salary"), "reported as filled only after read-back");
   }
 
   console.log("✔ Form integration tests passed!");

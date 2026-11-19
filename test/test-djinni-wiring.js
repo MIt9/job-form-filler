@@ -55,7 +55,7 @@ async function loadBackground(page, tabUrl, iframe) {
     windows: { onRemoved: noop },
     storage: { local: { get: async () => ({}), set: async () => {} } },
     tabs: {
-      onActivated: noop, onUpdated: noop, onRemoved: noop,
+      onActivated: noop, onUpdated: noop, onRemoved: noop, onCreated: noop,
       query: async () => [{ id: 1, windowId: 1, url: tabUrl, title: "djinni" }],
       sendMessage: (tabId, msg, opts, cb) => {
         if (typeof opts === "function") cb = opts;

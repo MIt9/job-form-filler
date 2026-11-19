@@ -85,6 +85,35 @@ function fhIsNoise(el) {
 
 const FH_SUBMIT_RE = /submit|apply|send application|відправити|подати|надіслати|bewerben|postuler/i;
 const FH_FIELD_SELECTOR = "input:not([type='hidden']):not([type='submit']):not([type='button']), textarea, select";
+const FH_DIALOG_SELECTOR = "[role='dialog'], [aria-modal='true']";
+
+// Descendants of `root` matching `selector`, piercing open shadow roots (deduped via a seen set; a shadow
+// tree cannot cycle, so this terminates). Portals mount into light DOM; shadow-hosted modal layers need the
+// pierce — both are how "Easy Apply"-style multi-step modals present their fields (TODO-2026-11-17 #1).
+function fhDeepQueryAll(root, selector) {
+  const out = [];
+  const seen = new Set();
+  const walk = (node) => {
+    if (!node || typeof node.querySelectorAll !== "function") return;
+    for (const el of Array.from(node.querySelectorAll(selector))) {
+      if (!seen.has(el)) { seen.add(el); out.push(el); }
+    }
+    // A shadow HOST rarely matches the selector, so every element is checked for a shadow root.
+    for (const el of Array.from(node.querySelectorAll("*"))) {
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+// contains() that also crosses shadow boundaries (el inside a shadow tree of `scope`).
+function fhDeepContains(scope, el) {
+  for (let n = el; n; n = n.parentNode || n.host) {
+    if (n === scope) return true;
+  }
+  return false;
+}
 
 // False when el or an ancestor is display:none / visibility:hidden (e.g. a closed "Refer a friend" modal
 // that has the same field names as the real form). Works without layout (jsdom), unlike offsetWidth.
@@ -115,9 +144,9 @@ function fhGetApplicationScope(doc) {
   };
   if (forms.length) return forms.sort((a, b) => score(b) - score(a))[0];
 
-  for (const dialog of Array.from(doc.querySelectorAll("[role='dialog']"))) {
+  for (const dialog of fhDeepQueryAll(doc, FH_DIALOG_SELECTOR)) {
     if (fhIsNoise(dialog)) continue;
-    if (dialog.querySelectorAll(FH_FIELD_SELECTOR).length >= 3 && !fhIsLoginForm(dialog.querySelector("form"))) return dialog;
+    if (Array.from(fhDeepQueryAll(dialog, FH_FIELD_SELECTOR)).length >= 3 && !fhIsLoginForm(dialog.querySelector("form"))) return dialog;
   }
   return null;
 }
@@ -142,6 +171,8 @@ const api = {
   fhIsLoginForm,
   fhIsRendered,
   fhGetApplicationScope,
+  fhDeepQueryAll,
+  fhDeepContains,
   fhSubmissionByUrl
 };
 // A namespace (not bare globals) so injecting the file twice (manifest + executeScript fallback) is harmless.

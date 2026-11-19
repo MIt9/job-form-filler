@@ -47,6 +47,9 @@ function load(html, url = "https://example.com/apply") {
       <button type="button" id="trick" aria-label="Submit application">Next</button>
       <button type="button" id="dis" disabled>Далі</button>
       <button type="button" id="back">Back</button>
+      <button type="button" id="ea">Easy Apply</button>
+      <button type="button" id="qa">Quick Apply</button>
+      <button type="button" id="rev">Review</button>
     </form></body>`);
     const clicks = [];
     for (const b of p.document.querySelectorAll("button")) b.addEventListener("click", () => clicks.push(b.id));
@@ -61,7 +64,7 @@ function load(html, url = "https://example.com/apply") {
     assert.deepStrictEqual(clicks.splice(0), ["applynow"]);
 
     // refused labels: never clicked
-    for (const label of ["Submit application", "Надіслати заявку", "Apply", "Delete", "Submit and continue", "Back", "Send", "Pay", "Finish"]) {
+    for (const label of ["Submit application", "Надіслати заявку", "Apply", "Delete", "Submit and continue", "Review and submit", "Back", "Send", "Pay", "Finish"]) {
       const r = await click(label);
       assert.strictEqual(r.success, false, `${label} must be refused`);
       assert.strictEqual(r.denied, true, `${label} must report denied`);
@@ -72,6 +75,55 @@ function load(html, url = "https://example.com/apply") {
       assert.strictEqual((await click(label)).denied, true, `substring "${label}" must be refused`);
     }
     assert.deepStrictEqual(clicks, [], "no refused request clicked anything");
+
+    // Openers (TODO-2026-11-17 #1): Easy Apply / Quick Apply open a modal / quick-apply flow instead of submitting.
+    assert.strictEqual((await click("Easy Apply")).success, true);
+    assert.deepStrictEqual(clicks.splice(0), ["ea"]);
+    // "Quick Apply" is NOT allowlisted: on some boards it submits the saved profile in one click
+    assert.strictEqual((await click("Quick Apply")).success, false);
+    assert.strictEqual((await click("Quick Apply")).denied, true);
+    assert.deepStrictEqual(clicks, [], "refused Quick Apply clicked nothing");
+    // bare "Apply" is still a final-submit lookalike -> refused
+    assert.strictEqual((await click("Apply")).success, false);
+    assert.strictEqual((await click("Apply")).denied, true);
+    // modal step controls are navigation: "Review" allowed, "Review and submit" final -> refused
+    assert.strictEqual((await click("Review")).success, true);
+    assert.deepStrictEqual(clicks.splice(0), ["rev"]);
+
+    // LinkedIn markup: text "Easy Apply", aria-label "Easy Apply to <role> at <company>" -> still the opener
+    // An untyped <button> (type defaults to "submit") "Continue" is ordinary navigation, not a submit
+    {
+      const p3 = load(`<body><div><input name="a"><input name="b"><input name="c">
+        <button id="li" aria-label="Easy Apply to Senior Engineer at Acme">Easy Apply</button>
+        <button id="un">Continue</button></div></body>`);
+      const c3 = [];
+      for (const b of p3.document.querySelectorAll("button")) b.addEventListener("click", () => c3.push(b.id));
+      assert.strictEqual((await p3.send({ action: "CLICK_BUTTON", text: "Easy Apply" })).success, true, "LinkedIn Easy Apply (no form) opens");
+      assert.strictEqual((await p3.send({ action: "CLICK_BUTTON", text: "Continue" })).success, true, "untyped Continue is clickable");
+      assert.deepStrictEqual(c3, ["li", "un"]);
+      const p4 = load(`<body><form><input name="a"><input name="b"><input name="c">
+        <button id="un2">Continue</button></form></body>`);
+      const c4 = [];
+      p4.document.getElementById("un2").addEventListener("click", (e) => { c4.push("un2"); e.preventDefault(); });
+      assert.strictEqual((await p4.send({ action: "CLICK_BUTTON", text: "Continue" })).success, true, "untyped Continue inside a form is clickable");
+      assert.deepStrictEqual(c4, ["un2"]);
+      p3.close(); p4.close();
+    }
+
+    // an opener-shaped SUBMIT button must never be clicked (final-submit safety, TODO-2026-11-17 #1)
+    {
+      const p2 = load(`<body><form>
+        <input name="a"><input name="b"><input name="c">
+        <button type="submit" id="sea">Easy Apply</button>
+      </form></body>`);
+      const c2 = [];
+      p2.document.getElementById("sea").addEventListener("click", () => c2.push("sea"));
+      const r2 = await p2.send({ action: "CLICK_BUTTON", text: "Easy Apply" });
+      assert.strictEqual(r2.success, false, `submit-typed "Easy Apply" must be refused, got ${JSON.stringify(r2)}`);
+      assert.strictEqual(r2.denied, true);
+      assert.deepStrictEqual(c2, [], "the submit-typed opener was never clicked");
+      p2.close();
+    }
 
     // an allowed label on a button whose aria-label says Submit is refused, not clicked
     const trick = await click("Next");

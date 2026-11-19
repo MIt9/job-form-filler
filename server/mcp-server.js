@@ -7,7 +7,7 @@ const {
 
 const { loadProfiles, DEFAULT_RESUME_REPO_PATH } = require("./profile-loader.js");
 const { saveApplication } = require("./app-saver.js");
-const { isHumanRequiredQuestion, classifyQuestionKind } = require("./human-questions.js");
+const { isHumanRequiredQuestion, classifyQuestionKind, isExperienceMultiSelect } = require("./human-questions.js");
 const { getJobPosting } = require("./job-posting.js");
 const { startBridgeServer } = require("./bridge-server.js");
 const { logApplication } = require("./log-application.js");
@@ -105,7 +105,8 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        url: { type: "string", description: "Job application webpage URL (must be http or https)" }
+        url: { type: "string", description: "Job application webpage URL (must be http or https)" },
+        reuseHost: { type: "boolean", description: "If true, navigate an existing tab on the same host instead of opening a new one" }
       },
       required: ["url"]
     }
@@ -133,6 +134,27 @@ const TOOLS = [
     }
   },
   {
+    name: "list_tabs",
+    description: "Lists open http(s) tabs on hosts the extension was allowed (tabs on other hosts, e.g. mail or bank, are never listed or read): [{tabId, url, title, host, hasAccess, hasForm, openerTabId, active}] plus pinnedTabId. Use it to find the tab a tool should target, e.g. one opened by a click (DOU -> Ashby).",
+    inputSchema: { type: "object", properties: {} }
+  },
+  {
+    name: "use_tab",
+    description: "Pins the target tab (by tabId or urlContains) for all following calls that omit tabId, until clear_tab. Without tabId and without a pin, tools use the newest tab that holds a form, not merely the focused one. Every tab-targeted answer includes tabId and tabUrl.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: { type: "number", description: "Chrome tab id (from list_tabs / open_job_url)" },
+        urlContains: { type: "string", description: "Substring of the tab URL; the newest matching tab is pinned" }
+      }
+    }
+  },
+  {
+    name: "clear_tab",
+    description: "Removes the use_tab pin.",
+    inputSchema: { type: "object", properties: {} }
+  },
+  {
     name: "get_job_posting",
     description: "Fetches and normalizes a job posting from any ATS (Ashby, Greenhouse, Lever, Workable), Djinni, Himalayas (via its public API) or HTML/JSON-LD; use summary:true when screening vacancies (small output); use default for application materials.Returns {source, url, title, company, location, remote, compensation, descriptionText, requirementsText, questions, fetchedAt}. Does not require an open tab.",
     inputSchema: {
@@ -146,7 +168,7 @@ const TOOLS = [
   },
   {
     name: "autofill_static_fields",
-    description: "Instantly fills the active form's standard fields (name, contacts, links, location, work authorization, EEO, resume file...) from the profile stored in the extension. 0 tokens. Never overwrites non-empty fields. Waits while the page parses the uploaded resume and refills fields it wiped. Returns {filledCount, filled, missingProfile, failed, refilled}.",
+    description: "Instantly fills the active form's standard fields (name, contacts, links, location, work authorization, EEO, resume file...) from the profile stored in the extension. 0 tokens. Never overwrites non-empty fields. Waits while the page parses the uploaded resume and refills fields it wiped. Returns {filledCount, filled, missingProfile, failed, refilled, needsHumanDecision}; needsHumanDecision lists fields it deliberately left alone (e.g. work authorization while the selected location is 'Other').",
     inputSchema: {
       type: "object",
       properties: {
@@ -157,7 +179,7 @@ const TOOLS = [
   },
   {
     name: "get_active_job_form",
-    description: "Reads the active Chrome tab: job title, company, form language (ISO 639-1), job description and the still-empty questions [{fieldId, label, type, required, options?, humanRequired?, kind?, profileKey?}]. kind is one of factual|motivational|behavioral|eeo|authorization; factual answers can be filled from the profile/resume without human review, the others require the candidate. By default trims description to 3000 chars; pass full=true to get full text (capped at 30000). profileKey means a standard field whose value is missing from the profile.",
+    description: "Reads the active Chrome tab: job title, company, form language (ISO 639-1), job description and the still-empty questions [{fieldId, label, type, required, options?, humanRequired?, kind?, profileKey?}]. kind is one of factual|motivational|behavioral|eeo|authorization|experience (a multi-select of experience statements); factual answers can be filled from the profile/resume without human review, the others require the candidate. By default trims description to 3000 chars; pass full=true to get full text (capped at 30000). profileKey means a standard field whose value is missing from the profile.",
     inputSchema: {
       type: "object",
       properties: {
@@ -257,7 +279,7 @@ const TOOLS = [
   },
   {
     name: "click_button",
-    description: "Advances a multi-step form by clicking a NAVIGATION button. The label must exactly equal an allowed one (Continue, Next, Save and continue, Start application, Apply Now, Продовжити, Далі, ...; on jobs.dou.ua also Відгукнутися на вакансію, which only opens the inline form); anything else is refused, and so is a matching button that also looks like Submit/Send/Apply/Confirm/Finish/Delete/Pay. It never submits: the user clicks the final Submit. Returns {success, clicked?, denied?, reason?, allowed?}.",
+    description: "Advances a multi-step form by clicking a NAVIGATION button. The label must exactly equal an allowed one (Continue, Next, Save and continue, Start application, Apply Now, Easy Apply, Продовжити, Далі, ...; on jobs.dou.ua also Відгукнутися на вакансію, which only opens the inline form); anything else is refused, and so is a matching button that also looks like Submit/Send/Apply/Confirm/Finish/Delete/Pay. Easy Apply is an opener (opens the modal); Submit/Send/Review-and-submit/bare-Apply stay final and are refused. It never submits: the user clicks the final Submit. Returns {success, clicked?, denied?, reason?, allowed?}.",
     inputSchema: {
       type: "object",
       properties: {
@@ -330,8 +352,16 @@ async function callTool(name, args = {}) {
       } catch (err) {
         throw new Error(`Invalid URL: ${err.message}`);
       }
-      return callBridge("OPEN_JOB_URL", { url: args.url.trim() });
+      return callBridge("OPEN_JOB_URL", { url: args.url.trim(), reuseHost: !!args.reuseHost });
     }
+    case "list_tabs":
+      return callBridge("LIST_TABS");
+    case "use_tab": {
+      if (args.tabId == null && !args.urlContains) throw new Error("Either tabId or urlContains must be provided");
+      return callBridge("USE_TAB", { tabId: args.tabId, urlContains: args.urlContains });
+    }
+    case "clear_tab":
+      return callBridge("CLEAR_TAB");
     case "focus_tab": {
       if (args.tabId == null && !args.urlSubstring) {
         throw new Error("Either tabId or urlSubstring must be provided");
@@ -356,7 +386,7 @@ async function callTool(name, args = {}) {
     case "get_active_job_form": {
       const form = await callBridge("GET_ACTIVE_FORM", { full: !!args.full, tabId: args.tabId });
       (form.questions || []).forEach((q) => {
-        q.kind = classifyQuestionKind(q.label);
+        q.kind = isExperienceMultiSelect(q) ? "experience" : classifyQuestionKind(q.label);
         q.humanRequired = q.kind !== "factual";
       });
       form.needsHumanDecision = (form.questions || [])
@@ -379,7 +409,7 @@ async function callTool(name, args = {}) {
       return callBridge("GET_SUBMISSION_STATUS", { tabId: args.tabId });
     case "export_application_record": {
       const form = await callBridge("GET_ACTIVE_FORM", { full: false, tabId: args.tabId });
-      const state = await callBridge("GET_FORM_STATE", { maxValueLength: 500, includeEmpty: true, tabId: args.tabId });
+      const state = (await callBridge("GET_FORM_STATE", { maxValueLength: 500, includeEmpty: true, tabId: args.tabId }))?.fields;
       const filled = (state || []).filter((f) => f.filled);
       return {
         company: form.company || null,

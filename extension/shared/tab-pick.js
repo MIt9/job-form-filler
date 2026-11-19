@@ -11,4 +11,14 @@ var jffPickBestTab = function (candidates, lastFocusedWindowId) {
     usable.reduce((best, t) => (t.id > best.id ? t : best));
   return { tab, count: usable.length };
 };
-if (typeof module !== "undefined" && module.exports) module.exports = { jffPickBestTab };
+
+// Default target when the caller gave neither tabId nor a pinned tab (TODO-2026-11-17 #7): the NEWEST usable
+// tab that actually holds a form (highest id), not just whichever tab has OS focus; the active tab is only
+// the fallback. `formTabIds` = ids of tabs a probe found a form in. Pure function (also loaded by tests).
+var jffChooseDefaultTab = function (tabs, formTabIds, activeTab) {
+  const ids = new Set(formTabIds || []);
+  const withForm = (tabs || []).filter((t) => t && ids.has(t.id) && !/^(chrome-extension|about|chrome|edge|devtools):/i.test(t.url || ""));
+  if (withForm.length) return withForm.reduce((best, t) => (t.id > best.id ? t : best));
+  return activeTab || null;
+};
+if (typeof module !== "undefined" && module.exports) module.exports = { jffPickBestTab, jffChooseDefaultTab };

@@ -129,7 +129,7 @@ function profileFieldLabel(path) {
 
 /**
  * Merges a partial profile into `current` without mutating it. Only known editor paths,
- * localized.<lang>.<translatable path> and profiles.<id>.title|summary are accepted (the patch may come from an AI agent over the bridge).
+ * localized.<lang>.<translatable path> and profiles.<id>.title|summary|salaryExpectation|salaryMonthly|salaryAnnual|resumeFileName are accepted (the patch may come from an AI agent over the bridge).
  * Existing non-empty values are kept unless `overwrite`; differing ones are reported as conflicts.
  */
 function mergeProfile(current, patch, overwrite = false) {
@@ -146,7 +146,7 @@ function mergeProfile(current, patch, overwrite = false) {
       const local = path.match(/^localized\.([a-z]{2})\.(.+)$/);
       const known =
         allowed.has(path) ||
-        /^profiles\.[\w-]+\.(title|summary)$/.test(path) ||
+        /^profiles\.[\w-]+\.(title|summary|salaryExpectation|salaryMonthly|salaryAnnual|resumeFileName)$/.test(path) ||
         (local && FORM_LANGUAGES[local[1]] && translatable.has(local[2]));
       if (!known || !["string", "boolean"].includes(typeof v)) return result.ignored.push(path);
       const value = typeof v === "boolean" ? (v ? "Yes" : "No") : v.trim().slice(0, 5000);

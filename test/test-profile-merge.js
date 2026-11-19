@@ -49,4 +49,9 @@ assert(loc.ignored.includes("localized.xx.personal.firstName"), "Unknown languag
 assert.deepStrictEqual(mergeProfile(current, "oops").changed, []);
 assert.deepStrictEqual(mergeProfile(current, ["x"]).changed, []);
 
+// Per-variant salary and resume file name are accepted editor paths (TODO-2026-11-17 #3, #5).
+const variant = mergeProfile(current, { profiles: { lead: { salaryExpectation: "$5,000 per month", salaryAnnual: "60000", resumeFileName: "Dmytro-Bilukha-Lead.pdf", bogus: "x" } } });
+assert.deepStrictEqual(variant.changed.sort(), ["profiles.lead.resumeFileName", "profiles.lead.salaryAnnual", "profiles.lead.salaryExpectation"]);
+assert(variant.ignored.includes("profiles.lead.bogus"));
+
 console.log("✔ mergeProfile tests passed!");

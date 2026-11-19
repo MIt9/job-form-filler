@@ -16,6 +16,8 @@
     (typeof require !== "undefined" ? require("./form-helpers.js") : null) || {
       fhIsNoise: () => false,
       fhGetApplicationScope: () => null,
+      fhDeepQueryAll: (root, selector) => Array.from(root.querySelectorAll(selector)),
+      fhDeepContains: (scope, el) => scope.contains(el),
       fhClassifyFileInput: () => ({ passed: false, weak: true, reason: "helpers unavailable" }),
       fhSubmissionByUrl: () => false,
       fhPickLabel: () => null,
@@ -24,6 +26,7 @@
 
   // State
   let candidateData = null;
+  let resumeNameOverride = null; // profiles.<key>.resumeFileName of the variant being autofilled
   let activeProfileKey = null;
   let learnedAnswers = {};
 
@@ -493,10 +496,17 @@
         ? [(x) => NO_RE.test(x)]
         : v === "decline"
           ? [(x) => DECLINE_RE.test(x)]
-          : [(x) => x === v, (x) => x.startsWith(v), (x) => x.includes(v), (x) => x.length > 2 && v.includes(x)];
+          : [(x) => x === v, (x) => x.startsWith(v), (x) => x.includes(v)];
     for (const test of tests) {
       const i = t.findIndex((x) => x && test(x));
       if (i >= 0) return i;
+    }
+    // Option text contained in the value: the LONGEST one is the closest match ("Upper-Intermediate (B2)"
+    // picks "Upper-Intermediate", never the shorter "Intermediate" that merely comes first).
+    if (!YES_RE.test(v) || v.split(" ").length > 1) {
+      let best = -1;
+      t.forEach((x, i) => { if (x && x.length > 2 && v.includes(x) && (best < 0 || x.length > t[best].length)) best = i; });
+      if (best >= 0 && !(NO_RE.test(v) && v.split(" ").length === 1) && v !== "decline") return best;
     }
     return -1;
   }
@@ -513,7 +523,8 @@
     if (!src?.base64) return null;
     const bytes = Uint8Array.from(atob(src.base64), (c) => c.charCodeAt(0));
     const type = src.mimeType || "application/pdf";
-    return new File([bytes], src.fileName || "resume.pdf", { type, lastModified: Date.now() });
+    // A role variant may define its own unique name (resumeFileName) so files differ in LinkedIn/ATS lists.
+    return new File([bytes], resumeNameOverride || src.fileName || "resume.pdf", { type, lastModified: Date.now() });
   }
 
   // Helper: Attach resume file via DataTransfer
@@ -1073,14 +1084,14 @@
   // Scan all form fields on page
   function scanFormFields() {
     let rawElements = Array.from(
-      document.querySelectorAll("input, textarea, select, [contenteditable]:not([contenteditable='false']), trix-editor, [role='combobox'], .MuiSelect-select, button[aria-haspopup='listbox'], " + CUSTOM_SELECT_SELECTOR)
+      H.fhDeepQueryAll(document, "input, textarea, select, [contenteditable]:not([contenteditable='false']), trix-editor, [role='combobox'], .MuiSelect-select, button[aria-haspopup='listbox'], " + CUSTOM_SELECT_SELECTOR)
     ).filter((el) => !el.matches(CUSTOM_SELECT_SELECTOR) || isCustomSelect(el));
     // Only the real application form: drop header/footer/nav/cookie/login/country-search noise, then
     // keep what is inside the detected form (unless that would leave almost nothing).
     rawElements = rawElements.filter((el) => !H.fhIsNoise(el));
     const applicationScope = H.fhGetApplicationScope(document);
     if (applicationScope) {
-      const scoped = rawElements.filter((el) => applicationScope.contains(el));
+      const scoped = rawElements.filter((el) => H.fhDeepContains(applicationScope, el));
       if (scoped.length >= 2) rawElements = scoped;
     }
 
@@ -1609,16 +1620,25 @@
   // "Ukraine" ⇄ "Україна" ⇄ "Ucraina"...: every known name of the same country, built once
   // from the browser's own region names (Intl.DisplayNames) for all FORM_LANGUAGES.
   let regionNames = null;
+  let regionEnglish = null; // any known spelling -> canonical English name
+  function englishCountryName(name) {
+    countryNames(name);
+    return regionEnglish.get(normalizeQuestion(name || "")) || "";
+  }
   function countryNames(name) {
     if (!name) return [];
     if (!regionNames) {
       regionNames = new Map();
+      regionEnglish = new Map();
+      const enDisplay = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
       const displays = Object.keys(FORM_LANGUAGES).map((l) => new Intl.DisplayNames([l], { type: "region", fallback: "none" }));
       for (let i = 0; i < 26; i++) {
         for (let j = 0; j < 26; j++) {
           const code = String.fromCharCode(65 + i, 65 + j);
           const names = displays.map((d) => { try { return d.of(code); } catch (e) { return undefined; } }).filter(Boolean);
           names.forEach((n) => regionNames.set(normalizeQuestion(n), names));
+          let en; try { en = enDisplay.of(code); } catch (e) {}
+          if (en) names.forEach((n) => regionEnglish.set(normalizeQuestion(n), en));
         }
       }
     }
@@ -1630,8 +1650,13 @@
   function profileValues(key, data, profileKey, field, hasDialCodeField, lang) {
     const local = profileValue(key, withLocale(data, lang), profileKey, field, hasDialCodeField);
     const base = profileValue(key, data, profileKey, field, hasDialCodeField);
-    const values = [local, base, ...(key === "country" ? countryNames(base) : [])].filter(Boolean);
-    return [...new Set(values)];
+    // An English form must receive the canonical English country name ("Ukraine") and nothing else: other
+    // languages' spellings ("Ukraina") are fuzzy-matched by some dropdowns and would be typed in
+    // (TODO-2026-11-17 #2). Other forms: form-language value first, then every known spelling.
+    const values = key === "country" && lang === "en"
+      ? [englishCountryName(base) || base]
+      : [local, base, ...(key === "country" ? countryNames(base) : [])];
+    return [...new Set(values.filter(Boolean))];
   }
 
   const YES_NO_WORDS = {
@@ -1648,6 +1673,36 @@
   }
 
   const yesNo = (v) => (v === true ? "Yes" : v === false ? "No" : v);
+
+  // First amount in a free-text salary ("$3,500 per month", "60k/yr", "5 000 USD") as a number, plus its unit.
+  function parseSalary(text) {
+    const m = String(text || "").replace(/(\d)[\s,.](?=\d{3}\b)/g, "$1").match(/(\d+(?:\.\d+)?)\s*(k\b)?/i);
+    if (!m) return null;
+    const amount = Math.round(parseFloat(m[1]) * (m[2] ? 1000 : 1));
+    const unit = /per\s*(year|annum)|\/\s*(yr|year)|annual|yearly|річн/i.test(text) ? "annual"
+      : /per\s*month|\/\s*(mo|month)|monthly|міс/i.test(text) ? "monthly" : amount >= 20000 ? "annual" : "monthly";
+    return { amount, unit };
+  }
+
+  // Salary per role variant (profiles.<key>.salaryExpectation|salaryMonthly|salaryAnnual) falling back to the
+  // global work.salaryExpectation. A number input gets ONLY the number, in the unit its label asks for
+  // (annual / monthly); text inputs get the human wording (TODO-2026-11-17 #3).
+  function salaryFor(data, profileKey, field) {
+    const variant = data.profiles?.[profileKey] || {};
+    const text = variant.salaryExpectation || data.work?.salaryExpectation || "";
+    const el = field?.element;
+    const labelText = `${field?.label || ""} ${el?.placeholder || ""} ${el?.getAttribute?.("aria-label") || ""}`;
+    const wantsNumber = el?.type === "number";
+    if (!wantsNumber) return text;
+    const parsed = parseSalary(text);
+    const num = (v) => parseSalary(v)?.amount || 0;
+    let monthly = num(variant.salaryMonthly) || (parsed ? (parsed.unit === "annual" ? Math.round(parsed.amount / 12) : parsed.amount) : 0);
+    let annual = num(variant.salaryAnnual) || (parsed && parsed.unit === "annual" ? parsed.amount : monthly * 12);
+    if (!monthly && annual) monthly = Math.round(annual / 12);
+    const annualLabel = /annual|per\s*year|yearly|\/\s*year|річн|рік/i.test(labelText);
+    const n = annualLabel ? annual : monthly;
+    return n ? String(n) : "";
+  }
 
   function dialCodeOf(personal) {
     return personal.phoneCountryCode || (personal.phone || "").match(/^(\+\d{1,3})[\s-]/)?.[1] || "";
@@ -1698,7 +1753,7 @@
       case "yearsOfExperience": return w.yearsOfExperience;
       case "noticePeriod": return w.noticePeriod;
       case "startDate": return w.startDate || w.noticePeriod;
-      case "salary": return w.salaryExpectation;
+      case "salary": return salaryFor(data, profileKey, field);
       case "englishLevel": return w.englishLevel;
       case "howDidYouHear": return w.howDidYouHear;
       case "workAuthorization": return yesNo(g.authorizedToWork);
@@ -1711,6 +1766,11 @@
       case "disability": return e.disability || "decline";
     }
     return null;
+  }
+
+  function isPlainTextInput(el) {
+    return el?.tagName === "INPUT" && /^(text|number|tel|email|url|search)$/i.test(el.type || "text") &&
+      !isComboboxEl(el) && el.getAttribute("aria-autocomplete") !== "list" && !el.getAttribute("aria-controls") && !el.readOnly;
   }
 
   function isFilled(field) {
@@ -1839,6 +1899,12 @@
       for (const v of values.slice(0, 3)) {
         if (await selectComboboxOption(el, v)) return true;
       }
+      // A plain text input that merely LOOKS like a country/dial-code field has no option list: overwrite its
+      // text (also when it already holds a value, e.g. "Ukraina") and let the caller read it back.
+      if (isPlainTextInput(el) && !isComboboxEl(el)) {
+        setHumanLikeValue(el, values[0]);
+        return true;
+      }
       return false;
     }
 
@@ -1860,6 +1926,11 @@
       await sleep(250);
     }
     return false;
+  }
+
+  function ambiguousLocationSelected(fields) {
+    return fields.some((f) => /location|country|region|місц|країн/i.test(f.label || "") && f.classification?.key !== "workAuthorization" &&
+      /^other\b|^інш/i.test(currentValue(f)));
   }
 
   // One Tier-1 pass. retry=true: only fields that became empty again are written, and they are listed in
@@ -1893,6 +1964,14 @@
       if (tier !== 1 || isFilled(field)) continue;
       const entry = { label: field.label, key };
 
+      // "Authorized to work in the selected location" while that location is "Other": no honest default.
+      if (key === "workAuthorization" && ambiguousLocationSelected(fields)) {
+        if (!retry && !(report.needsHumanDecision || []).some((x) => x.label === field.label)) {
+          (report.needsHumanDecision = report.needsHumanDecision || []).push({ label: field.label, reason: "work authorization depends on the selected location, which is 'Other'" });
+        }
+        continue;
+      }
+
       if (key === "resumeFile") {
         if (!chosenResumes.has(field)) {
           if (!retry && !chosenResumes.size && !report.failed.some((f) => f.key === "resumeFile")) {
@@ -1922,7 +2001,11 @@
         if (!retry) report.missingProfile.push(entry);
         continue;
       }
-      if (await fillField(field, value)) {
+      let ok = await fillField(field, value);
+      // Plain text-like inputs: "filled" only when the value is really there on read-back (a number input
+      // silently drops non-numeric text, frameworks may reset it) — TODO-2026-11-17 #3.
+      if (ok && isPlainTextInput(field.element) && !isFilled(field)) ok = false;
+      if (ok) {
         changed++;
         (retry ? report.refilled : report.filled).push(retry ? field.label : entry);
       } else if (!retry) {
@@ -1953,12 +2036,75 @@
     return changed;
   }
 
+  // intl-tel-input widgets (Recruitee, ...) keep a wrong flag/dial code (e.g. +376 Andorra) even when the number
+  // is typed. Pick the profile's calling code in the widget's own list; if that fails, put the full +380...
+  // number into the tel input instead (TODO-2026-11-17 #2).
+  async function ensureIntlTelDialCode(data, report) {
+    const p = data?.personal || {};
+    const dial = dialCodeOf(p);
+    if (!dial) return;
+    const code = dial.replace(/^\+/, "");
+    const countryEn = (englishCountryName(p.country) || "").toLowerCase();
+    for (const box of Array.from(document.querySelectorAll(".iti"))) {
+      const input = box.querySelector("input[type='tel'], input");
+      const shown = () => (box.querySelector(".iti__selected-dial-code")?.textContent || "").replace(/\s/g, "");
+      if (!input || !shown() || shown() === dial) continue;
+      const btn = box.querySelector(".iti__selected-country, .iti__selected-flag, button[aria-haspopup]");
+      let picked = false;
+      if (btn) {
+        dispatchUserClick(btn);
+        await sleep(150);
+        const items = Array.from(box.querySelectorAll(`li[data-dial-code="${code}"]`));
+        const item = items.find((li) => countryEn && (li.textContent || "").toLowerCase().includes(countryEn)) || items[0];
+        if (item) {
+          dispatchUserClick(item);
+          await sleep(150);
+          picked = shown() === dial;
+        }
+        if (!picked && box.querySelector(".iti__dropdown-content, .iti__country-list")) dispatchUserClick(btn);
+      }
+      if (picked) {
+        report.filled.push({ label: "Phone country code", key: "phoneDialCode" });
+      } else if (p.phone || input.value) {
+        const digits = String(p.phone || input.value).replace(/[^\d]/g, "").replace(new RegExp("^" + code), "").replace(/^0/, "");
+        setHumanLikeValue(input, dial + digits);
+        report.filled.push({ label: "Phone (full international number)", key: "phone" });
+      }
+    }
+  }
+
+  // LinkedIn Easy Apply "Resume" step: saved resumes are cards, not a file input. Click the card whose text
+  // names the variant's file (resumeFileName); with no configured name nothing is guessed (TODO-2026-11-17 #5).
+  async function selectSavedResumeCard(name, report) {
+    if (!name) return;
+    const want = name.trim().toLowerCase();
+    const dialog = H.fhDeepQueryAll(document, "[role='dialog'], [aria-modal='true']")[0];
+    if (!dialog) return;
+    const cards = H.fhDeepQueryAll(dialog, "[role='radio'], [role='button'], label, li, div[class*='card' i], div[class*='upload' i]")
+      .filter((el) => (el.textContent || "").toLowerCase().includes(want))
+      // never the card's Remove/Download controls
+      .filter((el) => !/remove|delete|download|видал/i.test(`${el.textContent} ${el.getAttribute("aria-label") || ""}`.replace(want, "")));
+    if (!cards.length) return;
+    // the innermost matching element is the card itself, not a wrapper around the whole list
+    const card = cards.reduce((best, el) => ((el.textContent || "").length < (best.textContent || "").length ? el : best));
+    if (card.getAttribute("aria-checked") === "true" || card.querySelector("input:checked")) return;
+    const radio = card.matches("input[type=radio]") ? card : card.querySelector("input[type=radio]");
+    dispatchUserClick(radio || card);
+    await sleep(100);
+    // report only when the page shows the card as selected (or exposes no state to check)
+    const selected = radio ? radio.checked : card.getAttribute("aria-checked") === "true" || card.getAttribute("aria-selected") === "true" || card.getAttribute("aria-checked") === null;
+    if (selected) report.filled.push({ label: `Saved resume: ${name}`, key: "resumeFile" });
+  }
+
   async function autofillStaticFields(data, profileKey) {
     if (!data) data = candidateData || DEFAULT_CANDIDATE_DATA;
-    const report = { filledCount: 0, filled: [], missingProfile: [], failed: [], refilled: [] };
+    const report = { filledCount: 0, filled: [], missingProfile: [], failed: [], refilled: [], needsHumanDecision: [] };
 
     await waitForSettle();
+    resumeNameOverride = data.profiles?.[profileKey]?.resumeFileName || null;
     await fillStaticPass(data, profileKey, report, false);
+    await ensureIntlTelDialCode(data, report);
+    await selectSavedResumeCard(resumeNameOverride, report);
 
     // Pages that parse the resume after upload can wipe what was just filled: re-check and refill (max 2 passes).
     for (let pass = 0; pass < 2; pass++) {
@@ -2130,6 +2276,14 @@
     return String(el.value ?? "").trim();
   }
 
+  // Pre-selected by the page itself: checkbox, any option of a radio/checkbox group, or a <select> option.
+  function presetByPage(f) {
+    if (f.defaultChecked) return true;
+    if (f.options?.some?.((o) => o.element?.defaultChecked)) return true;
+    const el = f.element;
+    return el?.tagName === "SELECT" && !!el.selectedOptions?.[0]?.defaultSelected && !!el.value;
+  }
+
   // Every field of the application form with its CURRENT value (filled and empty), so a caller can verify
   // what is really in the form after autofill / resume re-parsing. Passwords are masked, files show names.
   function getFormState(maxValueLength = 120, includeEmpty = true) {
@@ -2153,6 +2307,9 @@
         required: !!f.required,
         filled,
         checkedByDefault: !!f.defaultChecked,
+        // Pre-ticked by the page (LinkedIn Easy Apply: "Follow company", saved location/authorization answers):
+        // easy to miss, so it is surfaced for a human decision instead of passing as a filled answer.
+        ...(presetByPage(f) && filled && !f.element?.getAttribute?.("data-jff-checked-by-tool") && { needsHumanDecision: true }),
         checkedByTool: !!f.element?.getAttribute?.("data-jff-checked-by-tool"),
         value: cut(String(value || ""))
       });
@@ -2277,7 +2434,13 @@
   const NAV_ALLOWED = [
     "continue", "next", "save and continue", "save & continue", "start application", "apply now",
     "продовжити", "далі", "зберегти й продовжити", "зберегти та продовжити",
-    "weiter", "continuer", "siguiente", "avançar"
+    "weiter", "continuer", "siguiente", "avançar",
+    // Openers (TODO-2026-11-17 #1): LinkedIn Easy Apply opens a multi-step modal instead of navigating, and
+    // quick-apply flows do the same. These are allowlisted navigation, never final submits; the final-action
+    // guard below keeps Submit/Send/Review-and-submit/bare-Apply refused.
+    "easy apply",
+    // Multi-step modal next/review controls are navigation (the final Submit is never allowlisted).
+    "review"
   ];
   // Djinni-only navigation labels: these open the apply form / reveal salary input on djinni.co.
   // They are NOT added to the global NAV_ALLOWED to avoid accidentally clicking them on other sites
@@ -2290,6 +2453,13 @@
   ];
   const NAV_DENIED_RE = /submit|\bsend\b|надіслати|відправити|подати заявку|\bapply\b(?!\s+now)|confirm|finish|complete|delete|withdraw|remove|discard|\bpay\b|\bbuy\b|place order|відкликати|видалити|оплатити/i;
 
+  // An allowlisted OPENER ("easy apply") is navigation, never a final action; anything else
+  // that still looks final (Submit/Send/Review-and-submit/bare Apply/...) is refused before any click.
+  function isFinalActionLabel(l) {
+    // LinkedIn's button reads "Easy Apply" but its aria-label is "Easy Apply to <role> at <company>".
+    return NAV_DENIED_RE.test(l) && !NAV_ALLOWED.includes(l) && !/^easy apply to\b/.test(l);
+  }
+
   async function clickDjinniButton(wanted) {
     const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
     const matches = Array.from(document.querySelectorAll("button, a[role='button'], input[type='button'], input[type='submit']"))
@@ -2300,7 +2470,7 @@
       // even if its text has been changed to an allowed navigation label.
       const submitter = b.id === "job_apply" || b.name === "job_apply" ||
         (b.form && (b.type === "submit" || b.type === "image"));
-      return !submitter && !labels.some((l) => NAV_DENIED_RE.test(l)) &&
+      return !submitter && !labels.some((l) => isFinalActionLabel(l)) &&
         !hasHiddenAncestor(b) && window.getComputedStyle(b).visibility !== "hidden" &&
         !b.disabled && b.getAttribute("aria-disabled") !== "true";
     });
@@ -2370,7 +2540,7 @@
     }
 
     const scope = H.fhGetApplicationScope(document) || document;
-    const buttons = Array.from(scope.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit'], a[role='button']"));
+    const buttons = H.fhDeepQueryAll(scope, "button, [role='button'], input[type='button'], input[type='submit'], a[role='button']");
     const labelsOf = (b) => [b.innerText || b.textContent, b.getAttribute("aria-label"), b.value].map(norm).filter(Boolean);
     const visible = (b) => {
       const st = window.getComputedStyle(b);
@@ -2380,9 +2550,16 @@
     const matches = buttons.filter((b) => labelsOf(b).includes(wanted));
     if (!matches.length) return { success: false, denied: false, reason: `Button "${text}" not found` };
 
-    const safe = matches.filter((b) => visible(b) && !labelsOf(b).some((l) => NAV_DENIED_RE.test(l)));
+    // A submit/image button (or the Djinni #job_apply) is a final-action shape: never auto-click it, even
+    // when the label is an opener we just allowlisted (TODO-2026-11-17 #1: "Easy Apply" openers).
+    // Untyped <button>/<input type=submit> "Continue" is ordinary navigation, so the shape guard only applies
+    // to opener labels, where a form-submitting button would really be a submit.
+    const isOpener = (b) => labelsOf(b).some((l) => /^easy apply\b/.test(l));
+    const isSubmitter = (b) => b.id === "job_apply" || b.name === "job_apply" ||
+      (isOpener(b) && !!b.form && (b.type === "submit" || b.type === "image"));
+    const safe = matches.filter((b) => !isSubmitter(b) && visible(b) && !labelsOf(b).some((l) => isFinalActionLabel(l)));
     if (!safe.length) {
-      const refused = matches.some((b) => labelsOf(b).some((l) => NAV_DENIED_RE.test(l)));
+      const refused = matches.some((b) => isSubmitter(b) || labelsOf(b).some((l) => isFinalActionLabel(l)));
       return {
         success: false,
         denied: refused,
@@ -2410,6 +2587,11 @@
           sendResponse(result);
         });
         return true; // Keep message channel open for async response
+
+      case "HAS_FORM":
+        // Cheap probe for list_tabs / default tab choice: does this frame hold a fillable form?
+        try { sendResponse({ hasForm: isDjinniVacancyPage() || scanFormFields().length >= 3 }); } catch (e) { sendResponse({ hasForm: false }); }
+        break;
 
       case "GET_JOB_AND_QUESTIONS":
         // Djinni list page: return notAVacancyPage instead of the ~250 country-filter options
