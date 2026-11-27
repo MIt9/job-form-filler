@@ -3,7 +3,7 @@ const assert = require("assert");
 // Use a dedicated port so this never collides with a real running bridge-server.
 process.env.BRIDGE_PORT = "8766";
 process.env.JFF_EXTENSION_IDS = "devid";
-const { startBridgeServer } = require("../server/bridge-server");
+const { startBridgeServer, commandTimeoutMs } = require("../server/bridge-server");
 
 console.log("▶ Testing POST /api/command (generic bridge proxy used by mcp-server.js)...");
 
@@ -88,6 +88,13 @@ console.log("▶ Testing POST /api/command (generic bridge proxy used by mcp-ser
     assert.strictEqual(focusRes.status, 500);
 
     console.log("✔ open_job_url and focus_tab validation and bridge routing tests passed!");
+
+    assert(commandTimeoutMs("AUTOFILL_STATIC") >= 45000, "AUTOFILL_STATIC needs >15s timeout");
+    assert(commandTimeoutMs("FILL_FORM") >= 45000, "FILL_FORM needs >15s timeout");
+    assert(commandTimeoutMs("INJECT_AI_ANSWERS") >= 45000, "INJECT_AI_ANSWERS needs >15s timeout");
+    assert.strictEqual(commandTimeoutMs("OPEN_JOB_URL"), 20000);
+    assert.strictEqual(commandTimeoutMs("GET_ACTIVE_FORM"), 15000);
+    console.log("✔ Command timeout policy tests passed!");
   } finally {
     server.close();
   }

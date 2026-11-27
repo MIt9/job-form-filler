@@ -352,6 +352,45 @@ function load(html, url = "https://example.com/apply") {
     assert(r.report.filled.some((f) => f.key === "salary"), "reported as filled only after read-back");
   }
 
+  // 1h) PeopleForce contenteditable rich-text div: currentValue & isFilled read back the written text.
+  {
+    const p = load(`<body><form>
+      <label for="fn">First name</label><input id="fn" name="first_name">
+      <label for="cl">Cover letter</label><div id="cl" contenteditable="true" role="textbox"></div>
+    </form></body>`);
+    const q = await p.send({ action: "GET_JOB_AND_QUESTIONS" });
+    const clField = q.questions.find((x) => /cover letter/i.test(x.label));
+    assert(clField, "contenteditable field must be detected");
+    const fill = await p.send({ action: "INJECT_AI_ANSWERS", answers: { [clField.fieldId]: "Hello PeopleForce!" } });
+    assert.strictEqual(fill.applied.length, 1);
+    assert.strictEqual(fill.applied[0].readBackValue, "Hello PeopleForce!", "readBackValue reads contenteditable text");
+    const state = (await p.send({ action: "GET_FORM_STATE", maxValueLength: 100, includeEmpty: true })).fields;
+    const clState = state.find((f) => f.fieldId === clField.fieldId);
+    assert.strictEqual(clState.filled, true, "contenteditable must report filled: true");
+    assert.strictEqual(clState.value, "Hello PeopleForce!", "get_form_state must return contenteditable text");
+    p.close();
+  }
+
+  // 1i) Ashby Yes/No toggle-button pairs matched by textContent ("Yes" / "No") without data-option/value/aria-label.
+  {
+    const p = load(`<body><form>
+      <div class="ashby-application-form-question">
+        <label>Do you have experience with GraphQL?</label>
+        <input type="checkbox" style="display:none">
+        <div><button type="button" id="btn-yes">Yes</button><button type="button" id="btn-no">No</button></div>
+      </div>
+    </form></body>`);
+    let yesClicks = 0;
+    p.document.getElementById("btn-yes").addEventListener("click", () => yesClicks++);
+    const q = await p.send({ action: "GET_JOB_AND_QUESTIONS" });
+    const toggleQ = q.questions.find((x) => x.type === "toggle-checkbox-pair");
+    assert(toggleQ, "Ashby Yes/No toggle pair must be detected by textContent");
+    const fill = await p.send({ action: "INJECT_AI_ANSWERS", answers: { [toggleQ.fieldId]: "Yes" } });
+    assert.strictEqual(fill.aiFilledCount, 1);
+    assert.strictEqual(yesClicks, 1, "Yes toggle button must be clicked");
+    p.close();
+  }
+
   console.log("✔ Form integration tests passed!");
 })().catch((e) => {
   console.error(e);

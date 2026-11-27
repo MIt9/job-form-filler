@@ -1266,10 +1266,18 @@
     const toggleContainers = document.querySelectorAll(
       '[data-testid*="question"], .ashby-application-form-question, [class*="FieldContainer"], fieldset'
     );
+    const seenToggleButtons = new Set();
     toggleContainers.forEach((container, cIdx) => {
-      const yesBtn = container.querySelector('button[data-option="yes"], button[value="yes"], button[aria-label*="Yes" i]');
-      const noBtn = container.querySelector('button[data-option="no"], button[value="no"], button[aria-label*="No" i]');
-      if (yesBtn && noBtn) {
+      const btns = Array.from(container.querySelectorAll("button"));
+      const yesBtn =
+        container.querySelector('button[data-option="yes"], button[value="yes"], button[aria-label*="Yes" i]') ||
+        btns.find((b) => b.textContent.trim().toLowerCase() === "yes");
+      const noBtn =
+        container.querySelector('button[data-option="no"], button[value="no"], button[aria-label*="No" i]') ||
+        btns.find((b) => b.textContent.trim().toLowerCase() === "no");
+      if (yesBtn && noBtn && yesBtn !== noBtn && !seenToggleButtons.has(yesBtn) && !seenToggleButtons.has(noBtn)) {
+        seenToggleButtons.add(yesBtn);
+        seenToggleButtons.add(noBtn);
         const underlyingInput = container.querySelector('input[type="checkbox"], input[type="radio"], input[type="hidden"]');
         const questionLabel = getElementLabel(yesBtn) || container.querySelector("label, h3, h4, strong")?.innerText?.trim() || "";
         const fullIdentifier = `${questionLabel} | toggle | yesno`.toLowerCase();
@@ -1780,6 +1788,9 @@
     if (el.type === "checkbox") return el.checked;
     if (el.type === "file") return !!el.files?.length;
     if (el.tagName === "SELECT") return !!String(el.value ?? "").trim();
+    if (el.isContentEditable || String(el.getAttribute?.("contenteditable")) === "true") {
+      return !!String(el.innerText ?? el.textContent ?? "").trim();
+    }
     return !!String(el.value ?? "").trim();
   }
 
@@ -2273,6 +2284,9 @@
       const t = (el.textContent || "").trim();
       return /^(select|choose|please select|оберіть|виберіть|—|-+)/i.test(t) ? "" : t;
     }
+    if (el.isContentEditable || String(el.getAttribute?.("contenteditable")) === "true") {
+      return String(el.innerText ?? el.textContent ?? "").trim();
+    }
     return String(el.value ?? "").trim();
   }
 
@@ -2507,9 +2521,16 @@
     const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
     const ready = () => Array.from(document.querySelectorAll(DOU_FORM_TEXTAREA)).some((t) => !hasHiddenAncestor(t));
     if (ready()) return { success: true, clicked: false, label: wanted, formClosed: false };
-    const opener = Array.from(document.querySelectorAll("a[href$='#apply']")).find((a) =>
-      norm(a.textContent) === wanted && !hasHiddenAncestor(a) && !NAV_DENIED_RE.test(norm(a.textContent)));
-    if (!opener) return { success: false, denied: false, reason: "DOU apply link (a[href$='#apply']) not found or hidden; not clicked" };
+    const matchLink = (a) => norm(a.textContent) === wanted && !hasHiddenAncestor(a) && !NAV_DENIED_RE.test(norm(a.textContent));
+    const opener = Array.from(document.querySelectorAll("a[href$='#apply']")).find(matchLink);
+    if (!opener) {
+      const gotoLink = Array.from(document.querySelectorAll("a[href*='dou.ua/goto/vacancy'], a[href*='/goto/vacancy']")).find(matchLink);
+      if (gotoLink) {
+        dispatchUserClick(gotoLink);
+        return { success: true, clicked: true, label: wanted, externalRedirect: true, url: gotoLink.href };
+      }
+      return { success: false, denied: false, reason: "DOU apply link (a[href$='#apply'] or goto/vacancy) not found or hidden; not clicked" };
+    }
     dispatchUserClick(opener);
     const deadline = Date.now() + 2000;
     while (!ready() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2529,7 +2550,7 @@
     // Check Djinni-specific allowlist — only valid on a Djinni vacancy page
     const djinniAllowed = DJINNI_NAV_ALLOWED.includes(wanted) && isDjinniVacancyPage();
     if (isDjinniVacancyPage() && (djinniAllowed || globalAllowed)) return clickDjinniButton(wanted);
-    if (/(^|\.)jobs\.dou\.ua$/i.test(window.location.hostname) && DOU_OPENER_LABELS.includes(wanted)) return clickDouOpener(wanted);
+    if (/(^|\.)dou\.ua$/i.test(window.location.hostname) && DOU_OPENER_LABELS.includes(wanted)) return clickDouOpener(wanted);
 
     if (!globalAllowed && !djinniAllowed) {
       // "надіслати відгук" (final submit) hits NAV_DENIED_RE → report denied:true

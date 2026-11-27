@@ -36,5 +36,26 @@ function load() {
   assert.ok((form.questions || []).some((q) => q.label === "reply"), "textarea visible after opening");
   assert.strictEqual(submits, 0);
   w.close();
+
+  // External DOU redirect link (dou.ua/goto/vacancy/?id=...)
+  const gotoDom = new JSDOM(
+    `<body><a id="goto" href="https://jobs.dou.ua/goto/vacancy/?id=12345">Відгукнутися на вакансію</a></body>`,
+    { runScripts: "outside-only", url: "https://jobs.dou.ua/companies/x/vacancies/2/", pretendToBeVisual: true }
+  ).window;
+  let gotoListener;
+  gotoDom.chrome = { runtime: { onMessage: { addListener(fn) { gotoListener = fn; } }, sendMessage: (_m, cb) => cb && cb({}) }, storage: { local: { get: (_k, cb) => (cb ? cb({}) : Promise.resolve({})) } } };
+  Object.defineProperty(gotoDom.HTMLElement.prototype, "innerText", { get() { return this.textContent; } });
+  gotoDom.CSS = { escape: (s) => String(s).replace(/[^\w-]/g, "\\$&") };
+  for (const f of ["shared/default-profile.js", "content/form-helpers.js", "content/content.js"])
+    gotoDom.eval(fs.readFileSync(path.join(__dirname, "../extension", f), "utf8"));
+  let gotoClicks = 0;
+  gotoDom.document.getElementById("goto").addEventListener("click", (e) => { e.preventDefault(); gotoClicks++; });
+  const gotoRes = await new Promise((r) => gotoListener({ action: "CLICK_BUTTON", text: "Відгукнутися на вакансію" }, {}, r));
+  assert.strictEqual(gotoRes.success, true);
+  assert.strictEqual(gotoRes.clicked, true);
+  assert.strictEqual(gotoRes.externalRedirect, true);
+  assert.strictEqual(gotoClicks, 1, "external goto/vacancy link must be clicked");
+  gotoDom.close();
+
   console.log("ok dou opener");
 })().catch((e) => { console.error(e); process.exit(1); });

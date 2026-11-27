@@ -10,10 +10,18 @@ const PORT = process.env.BRIDGE_PORT || 8765;
 let activeWsClient = null;
 const pendingRequests = new Map();
 
+const HEAVY_COMMANDS = new Set(["AUTOFILL_STATIC", "FILL_FORM", "INJECT_AI_ANSWERS"]);
+
+function commandTimeoutMs(command) {
+  if (HEAVY_COMMANDS.has(command)) return 45000;
+  if (command === "OPEN_JOB_URL") return 20000;
+  return 15000;
+}
+
 /**
  * Sends a command to the connected Chrome Extension and waits for reply
  */
-function sendToExtension(command, payload = {}, timeoutMs = 15000) {
+function sendToExtension(command, payload = {}, timeoutMs = commandTimeoutMs(command)) {
   return new Promise((resolve, reject) => {
     if (!activeWsClient || activeWsClient.readyState !== 1) {
       return reject(new Error("No active Chrome Extension connected via WebSocket. Ensure extension is loaded and active."));
@@ -198,7 +206,7 @@ function startBridgeServer() {
       req.on("end", async () => {
         try {
           const { command, payload } = JSON.parse(body || "{}");
-          const timeoutMs = command === "OPEN_JOB_URL" ? 20000 : 15000;
+          const timeoutMs = commandTimeoutMs(command);
           const result = await sendToExtension(command, payload || {}, timeoutMs);
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify(result));
@@ -386,5 +394,6 @@ function startBridgeServer() {
 
 module.exports = {
   startBridgeServer,
-  sendToExtension
+  sendToExtension,
+  commandTimeoutMs
 };

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_appName__",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "__MSG_appDesc__",
   "default_locale": "en",
   "permissions": [
@@ -19,6 +19,7 @@
     "*://*.workable.com/*",
     "*://*.linkedin.com/*",
     "*://*.djinni.co/*",
+    "*://*.dou.ua/*",
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],
@@ -45,7 +46,8 @@
         "*://*.lever.co/*",
         "*://*.workable.com/*",
         "*://*.linkedin.com/*",
-        "*://*.djinni.co/*"
+        "*://*.djinni.co/*",
+        "*://*.dou.ua/*"
       ],
       "all_frames": true,
       "match_about_blank": true,
