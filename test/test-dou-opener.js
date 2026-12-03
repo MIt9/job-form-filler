@@ -9,8 +9,8 @@ const html = `<body><form class="search"><input name="q"></form>
 <form id="replied-id" class="replied" style="display:none"><textarea name="reply"></textarea>
 <input type="file" name="cv"><button id="send" type="submit">Відправити</button></form></body>`;
 
-function load() {
-  const w = new JSDOM(html, { runScripts: "outside-only", url: "https://jobs.dou.ua/companies/x/vacancies/1/", pretendToBeVisual: true }).window;
+function load(markup = html) {
+  const w = new JSDOM(markup,{ runScripts: "outside-only", url: "https://jobs.dou.ua/companies/x/vacancies/1/", pretendToBeVisual: true }).window;
   let listener;
   w.chrome = { runtime: { onMessage: { addListener(fn) { listener = fn; } }, sendMessage: (_m, cb) => cb && cb({}) }, storage: { local: { get: (_k, cb) => (cb ? cb({}) : Promise.resolve({})) } } };
   Object.defineProperty(w.HTMLElement.prototype, "innerText", { get() { return this.textContent; } });
@@ -56,6 +56,26 @@ function load() {
   assert.strictEqual(gotoRes.externalRedirect, true);
   assert.strictEqual(gotoClicks, 1, "external goto/vacancy link must be clicked");
   gotoDom.close();
+
+  // DOU's real shape: split-span opener text, form toggled by the __hidden class, short label requested
+  for (const attrs of ['id="relogin-link" href="#apply"', 'id="reply-btn-id"']) {
+    const p = load(`<head><style>.__hidden{display:none}</style></head><body>
+<div class="reply"><a ${attrs}>Відгукнутися<span class="m-hide"> на вакансію</span></a></div>
+<form id="replied-id" class="replied __hidden"><div class="textarea"><textarea name="reply"></textarea></div>
+<div class="file_upload"><input type="file" name="cv"></div><a class="replied-btn send">Надіслати</a></form></body>`);
+    let opens = 0, sends = 0;
+    p.w.document.querySelector(".reply a").addEventListener("click", (e) => {
+      e.preventDefault(); opens++; p.w.document.getElementById("replied-id").classList.remove("__hidden");
+    });
+    p.w.document.querySelector(".send").addEventListener("click", () => sends++);
+    const res = await p.send({ action: "CLICK_BUTTON", text: "Відгукнутися" });
+    assert.strictEqual(res.success, true, attrs);
+    assert.strictEqual(opens, 1);
+    const opened = await p.send({ action: "GET_JOB_AND_QUESTIONS" });
+    assert.ok((opened.questions || []).some((q) => q.label === "reply"), "comment textarea detected");
+    assert.strictEqual(sends, 0, "send must never be clicked");
+    p.w.close();
+  }
 
   console.log("ok dou opener");
 })().catch((e) => { console.error(e); process.exit(1); });

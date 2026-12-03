@@ -2521,8 +2521,11 @@
     const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
     const ready = () => Array.from(document.querySelectorAll(DOU_FORM_TEXTAREA)).some((t) => !hasHiddenAncestor(t));
     if (ready()) return { success: true, clicked: false, label: wanted, formClosed: false };
-    const matchLink = (a) => norm(a.textContent) === wanted && !hasHiddenAncestor(a) && !NAV_DENIED_RE.test(norm(a.textContent));
-    const opener = Array.from(document.querySelectorAll("a[href$='#apply']")).find(matchLink);
+    // Either opener label matches either text: DOU renders "Відгукнутися<span class=m-hide> на вакансію</span>",
+    // so textContent is the long form even when only the short one is on screen.
+    const matchLink = (a) => DOU_OPENER_LABELS.includes(norm(a.textContent)) && !hasHiddenAncestor(a) && !NAV_DENIED_RE.test(norm(a.textContent));
+    // a#reply-btn-id is the toggle DOU's own script binds to the form; it need not carry href=#apply.
+    const opener = Array.from(document.querySelectorAll("a[href$='#apply'], a#reply-btn-id")).find(matchLink);
     if (!opener) {
       const gotoLink = Array.from(document.querySelectorAll("a[href*='dou.ua/goto/vacancy'], a[href*='/goto/vacancy']")).find(matchLink);
       if (gotoLink) {
