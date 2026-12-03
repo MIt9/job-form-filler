@@ -61,7 +61,8 @@
   "howTo3": { "message": "The assistant can then call <code>get_active_job_form</code> and <code>fill_job_form</code> itself." },
   "allowThisSite": { "message": "Allow this site" },
   "allSitesLabel": { "message": "Work on any website (custom company career pages). Chrome will ask for permission." },
-  "footer": { "message": "🔒 The final submit button is never clicked automatically." },
+  "allowSubmitLabel": { "message": "Allow submitting without me (any tab). The connected assistant may click the final Submit." },
+  "footer": { "message": "🔒 The final submit button is never clicked automatically unless you allow it." },
 
   "profileSaved": { "message": "Profile saved." },
   "profileImported": { "message": "Profile imported." },

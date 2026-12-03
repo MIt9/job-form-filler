@@ -49,7 +49,7 @@ async function takeOverBridgePort() {
 }
 
 const INSTRUCTIONS = `Fills job application forms in the user's Chrome via the Job Form Filler extension.
-Step 0: open or focus the application form tab (via open_job_url or focus_tab); this server may open/focus tabs but never submits.
+Step 0: open or focus the application form tab (via open_job_url or focus_tab); opening/focusing tabs never submits.
 Workflow:
 1. open_job_url or focus_tab — opens the application URL in Chrome or focuses an existing tab.
 2. get_job_posting — reads a vacancy's full text, requirements, and questions without opening a tab; use it before drafting application answers.
@@ -61,9 +61,10 @@ Workflow:
    Write free-text answers in the form's language (get_active_job_form.language); the profile's localized.<lang> holds the candidate's own spelling of names/cities in that language.
 Questions flagged humanRequired (motivation, "tell us about a time", personal tradeoffs) must be answered by the user — ask, do not write them.
 After autofill or fill_job_form, call get_form_state to verify what is really in the form (values, not just empty fields).
-click_button only advances navigation (Continue/Next); the final Submit is always the user's click.
+click_button only advances navigation (Continue/Next); it never submits.
 If a step fails, do NOT reopen the form via claude-in-chrome or a second open_job_url in another tool: that gives an empty copy. Keep using the same tabId (focus_tab / get_form_state); open_job_url on the same URL reuses the existing tab (reused: true).
-There is deliberately NO submit tool: the user reviews and clicks Submit. Afterwards get_submission_status confirms it.`;
+By default the user reviews and clicks Submit; afterwards get_submission_status confirms it.
+submit_application clicks the final Submit only if the user ticked "Allow submitting without me" in the extension popup; you cannot enable it. Call it only when the user asked for this application to be submitted, after verifying with get_form_state. One click: never call it again for the same application unless it returned clicked:false.`;
 
 /**
  * Sends a command to the already-running bridge-server process over HTTP.
@@ -80,7 +81,11 @@ async function callBridge(command, payload = {}) {
   let res;
   try {
     res = await post();
-  } catch {
+  } catch (err) {
+    // A submit that may already have reached the extension is never sent twice.
+    if (command === "SUBMIT_FORM" && err.cause?.code !== "ECONNREFUSED") {
+      throw new Error(`submit_application outcome unknown (${err.message}). Do not retry; call get_submission_status.`);
+    }
     // Losing the takeover race to another client is fine: the retry then reaches that client's bridge.
     await takeOverBridgePort();
     try {
@@ -290,8 +295,13 @@ const TOOLS = [
     }
   },
   {
+    name: "submit_application",
+    description: "Clicks the FINAL Submit button of the application form, once. Works only while the user's popup checkbox \"Allow submitting without me\" is ticked (off by default), otherwise errors. Needs tabId or a use_tab pin. Refuses on CAPTCHA, empty required fields, visible validation errors, a missing required resume, or no / more than one submit button. Never retries. Returns {clicked, status: \"confirmed\"|\"unverified\"|\"refused\", reason?, problems?, submission?, pageShows?}; unverified means check the page, do not call again.",
+    inputSchema: { type: "object", properties: { tabId: { type: "number", description: "Chrome tab id to submit (required unless a tab is pinned with use_tab)" } } }
+  },
+  {
     name: "get_submission_status",
-    description: "After the user clicks Submit: checks the URL (/confirm, /applied, /thank-you, /connect/dashboard ...) and the page text/banner for a confirmation. Returns {isSubmitted, matchedBy: \"url\"|\"text\"|null, headline, url, headings} without rescanning the form.",
+    description: "After Submit: checks the URL (/confirm, /applied, /thank-you, /connect/dashboard ...) and the page text/banner for a confirmation. Returns {isSubmitted, matchedBy: \"url\"|\"text\"|null, headline, url, headings} without rescanning the form.",
     inputSchema: { type: "object", properties: { tabId: { type: "number", description: "Optional Chrome tab id to target (from open_job_url); defaults to active tab" } } }
   },
   {
@@ -405,6 +415,8 @@ async function callTool(name, args = {}) {
       return callBridge("CLICK_BUTTON", { text: args.text, tabId: args.tabId });
     }
 
+    case "submit_application":
+      return callBridge("SUBMIT_FORM", { tabId: args.tabId });
     case "get_submission_status":
       return callBridge("GET_SUBMISSION_STATUS", { tabId: args.tabId });
     case "export_application_record": {

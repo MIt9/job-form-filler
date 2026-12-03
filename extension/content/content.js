@@ -2591,6 +2591,122 @@
     return { success: true, clicked: true, label: norm(labelsOf(safe[0])[0]) };
   }
 
+  // ---- submit_application: the ONLY path that clicks a final Submit, and only while the user's popup checkbox
+  // (jff_allowSubmit, written by popup.js alone) is ticked. click_button and autofill never come here.
+  // Exact labels only, so destructive / payment / withdraw buttons can never match.
+  const SUBMIT_LABELS = ["submit application", "submit your application", "submit my application", "send application",
+    "надіслати відгук", "відправити відгук", "надіслати заявку", "подати заявку"];
+  // Too common to trust on their own: accepted only on a <form> that takes a message or a file.
+  const SUBMIT_GENERIC_LABELS = ["submit", "apply", "send", "відправити", "надіслати"];
+  const SUBMIT_NEVER_RE = /delete|withdraw|remove|discard|cancel|\bpay\b|payment|\bbuy\b|order|purchase|subscribe|відкликати|видалити|оплатити|скасувати/i;
+  const CAPTCHA_SELECTOR = "iframe[src*='recaptcha'], iframe[src*='hcaptcha'], iframe[src*='challenges.cloudflare.com'], iframe[src*='turnstile'], iframe[src*='arkoselabs'], iframe[title*='captcha' i], .g-recaptcha, .h-captcha, .cf-turnstile, .grecaptcha-badge, [name='g-recaptcha-response'], [name='h-captcha-response'], [name='cf-turnstile-response'], img[src*='captcha' i], input[name*='captcha' i]";
+  const ERROR_SELECTOR = "[aria-invalid='true'], [role='alert'], .invalid-feedback, .error, .errors, [class*='error-message' i], [class*='errorMessage' i], [class*='field-error' i]";
+  let submitClicked = false; // one click per loaded page; only a reload / navigation resets it
+
+  const markedLabel = (l) => !!l && (/required/i.test(String(l.className)) || /[*✱]\s*$/.test((l.textContent || "").trim()) || !!l.querySelector(".required"));
+
+  function isRequiredField(f) {
+    const el = f.element;
+    if (f.required || el.required || el.closest("[aria-required='true']")) return true;
+    if (f.type === "toggle-checkbox-pair") return markedLabel(el.querySelector("label"));
+    if (f.type === "radio-group" || f.type === "checkbox-group") return markedLabel(el.closest("fieldset")?.querySelector("legend, label"));
+    return Array.from(el.labels || []).some(markedLabel);
+  }
+
+  function isAnswered(f) {
+    if (f.type === "toggle-checkbox-pair") {
+      return !!f.underlyingInput?.checked || [f.yesButton, f.noButton].some((b) =>
+        b.getAttribute("aria-pressed") === "true" || /selected|active/i.test(String(b.className)));
+    }
+    // react-select keeps the input empty and renders the choice next to it.
+    return isFilled(f) || (isComboboxEl(f.element) &&
+      !!f.element.closest("[class*='control']")?.querySelector("[class*='single-value' i], [class*='singleValue'], [class*='multi-value' i], [class*='multiValue']"));
+  }
+
+  async function submitProblems(container) {
+    const problems = new Set();
+    const shown = (el) => el.type === "file" ||
+      H.fhIsRendered(/^(radio|checkbox)$/.test(el.type) || el.tagName === "SELECT" ? el.parentElement : el);
+    const name = (el) => getElementLabel(el) || el.name || el.id || el.type;
+    const stored = await new Promise((r) => chrome.storage.local.get(["resumeFile", "candidateData"], r));
+    const resumeNames = [stored?.resumeFile?.fileName, ...Object.values(stored?.candidateData?.profiles || {}).map((p) => p.resumeFileName)].filter(Boolean);
+    // Some ATS clear the input after uploading and only print the file name.
+    const resumeShown = resumeNames.some((n) => (container.textContent || "").includes(n));
+
+    for (const f of scanFormFields()) {
+      if (!H.fhDeepContains(container, f.element) || !shown(f.element) || !isRequiredField(f) || isAnswered(f)) continue;
+      if (f.classification.key === "resumeFile" && f.element.type === "file") {
+        if (!resumeShown) problems.add("Required resume is not attached");
+      } else problems.add(`Required field is empty: ${f.label || name(f.element)}`);
+    }
+    // Native constraints (required, type=email, pattern...) the scan may not cover.
+    for (const el of H.fhDeepQueryAll(container, "input:invalid, select:invalid, textarea:invalid")) {
+      if (!shown(el) || (el.type === "file" && resumeShown)) continue;
+      problems.add(`Required or invalid field: ${name(el)}`);
+    }
+    for (const el of H.fhDeepQueryAll(container, ERROR_SELECTOR)) {
+      const text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+      if (hasHiddenAncestor(el) || !H.fhIsRendered(el)) continue;
+      if (el.getAttribute("aria-invalid") === "true") problems.add(`Field marked invalid: ${name(el)}`);
+      else if (text) problems.add(`Visible error: ${text.slice(0, 150)}`);
+    }
+    // Djinni's minlength is only enforced by the browser after a manual edit.
+    const dj = isDjinniVacancyPage() && container.querySelector("textarea[name='message']");
+    if (dj && dj.value.trim().length < 50) problems.add("Djinni message is shorter than 50 characters");
+    return [...problems];
+  }
+
+  // Finds the one final-submit button of an application form in this frame. Never clicks.
+  async function inspectSubmit(tabUrl) {
+    const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const up = (el, selector) => {
+      for (let n = el; n; n = n.parentNode || n.host) if (n.matches?.(selector)) return n;
+      return null;
+    };
+    const found = [];
+    for (const b of H.fhDeepQueryAll(document, "button, input[type='submit'], input[type='button'], [role='button']")) {
+      const labels = [b.innerText || b.textContent, b.getAttribute("aria-label"), b.value].map(norm).filter(Boolean);
+      if (labels.some((l) => SUBMIT_NEVER_RE.test(l)) || !H.fhIsRendered(b)) continue;
+      const specific = labels.some((l) => SUBMIT_LABELS.includes(l));
+      if (!specific && !(labels.some((l) => SUBMIT_GENERIC_LABELS.includes(l)) && b.form?.querySelector("textarea, input[type='file']"))) continue;
+      if (b.form && H.fhIsLoginForm(b.form)) continue;
+      const dialog = up(b, "[role='dialog'], [aria-modal='true']");
+      const scope = H.fhGetApplicationScope(document);
+      const container = dialog || b.form || (scope && H.fhDeepContains(scope, b) ? scope : document.body);
+      // A lone "Submit application" button with no form around it is not an application.
+      if (!dialog && !b.form && scanFormFields().filter((f) => H.fhDeepContains(container, f.element)).length < 2) continue;
+      found.push({ button: b, container, label: labels.find((l) => SUBMIT_LABELS.includes(l) || SUBMIT_GENERIC_LABELS.includes(l)) });
+    }
+    const result = {
+      captcha: H.fhDeepQueryAll(document, CAPTCHA_SELECTOR).length > 0,
+      count: found.length,
+      labels: found.map((f) => f.label),
+      status: getSubmissionStatus(tabUrl),
+      problems: []
+    };
+    if (found.length === 1) {
+      const { button, container } = found[0];
+      result.problems = await submitProblems(container);
+      if (button.disabled || button.getAttribute("aria-disabled") === "true") result.problems.push("Submit button is disabled");
+      result.button = button;
+    }
+    return result;
+  }
+
+  async function submitApplication(tabUrl) {
+    const { button, ...check } = await inspectSubmit(tabUrl);
+    const allowed = (await new Promise((r) => chrome.storage.local.get("jff_allowSubmit", r)))?.jff_allowSubmit === true;
+    const reason = !allowed ? "The popup checkbox that allows submitting is off"
+      : submitClicked ? "Submit was already clicked on this page; never retried"
+      : check.captcha ? "CAPTCHA present"
+      : check.count !== 1 ? (check.count ? "Submit button is ambiguous" : "No final submit button found")
+      : check.problems.length ? "The form is not ready" : null;
+    if (reason) return { clicked: false, reason, ...check };
+    submitClicked = true; // set synchronously after the last await: a concurrent call cannot click too
+    dispatchUserClick(button);
+    return { clicked: true, ...check };
+  }
+
   // Chrome Message Listener
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.action) {
@@ -2677,6 +2793,15 @@
 
       case "CLICK_BUTTON":
         Promise.resolve(clickButton(message.text)).then(sendResponse).catch((e) => sendResponse({ success: false, reason: e.message }));
+        return true;
+
+      case "SUBMIT_CHECK":
+        inspectSubmit(message.tabUrl).then(({ button, ...check }) => sendResponse({ ...check, submitClicked }))
+          .catch((e) => sendResponse({ error: e.message }));
+        return true;
+
+      case "SUBMIT_CLICK":
+        submitApplication(message.tabUrl).then(sendResponse).catch((e) => sendResponse({ clicked: "unknown", reason: e.message }));
         return true;
 
       case "UPDATE_PROFILE":

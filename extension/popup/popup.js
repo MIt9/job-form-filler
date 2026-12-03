@@ -94,6 +94,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  // Opt-in for submit_application, off by default. This handler is the only writer of the flag.
+  const allowSubmit = document.getElementById("allow-submit");
+  chrome.storage.local.get("jff_allowSubmit", (res) => { allowSubmit.checked = res.jff_allowSubmit === true; });
+  allowSubmit.addEventListener("change", (e) => {
+    if (e.isTrusted) chrome.storage.local.set({ jff_allowSubmit: allowSubmit.checked });
+  });
+
   // One-click, per-origin grant for the current tab (narrower than <all_urls>); needs this click as the user gesture.
   const allowThisSite = document.getElementById("allow-this-site");
   chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {

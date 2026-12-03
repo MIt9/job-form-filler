@@ -12,7 +12,9 @@ This file provides guidance to Claude Code (claude.ai/code) and AGY (Antigravity
    - **Tier 1 (0 Tokens)**: Instant local matching and DOM autofill for candidate's static data (Name, Email, Phone, Location, Portfolio, LinkedIn, GitHub, Work authorization, Notice period). Zero API calls and zero tokens spent.
    - **Tier 2 (Minimal Token AI)**: Extracts only custom/unfilled questions (e.g., Cover letter, "Why this role?", custom screening questions) alongside a clean, compressed job summary. Eliminates 95% of token overhead by avoiding raw DOM dumps or Vision screenshots.
 2. **Safety Rule**:
-   - Never auto-clicks the final "Submit Application" button. Highlights filled fields and requires human review.
+   - By default never clicks the final "Submit Application" button; the user reviews and clicks it.
+   - Only exception: `submit_application`, gated by the popup checkbox `jff_allowSubmit` (default off). `popup.js` is its only writer: never add a bridge command, MCP tool or message that sets it.
+   - `click_button` stays navigation-only and autofill never submits. Submit refuses on CAPTCHA (never bypass), empty required fields, visible errors, missing required resume, ambiguous button; one click, no retry.
 3. **Profile = single source of truth in the extension**:
    - Candidate data is edited in the popup (stored in `chrome.storage.local`); the repo ships no personal data. The schema and editor fields live in `extension/shared/default-profile.js` (`PROFILE_FIELDS`).
    - MCP reads it via the bridge (`GET_PROFILE`). Optional `RESUME_REPO_PATH` (opt-in, no default location) adds role variants (resume markdown + PDF) and saves applications to `<role>/applications/<company>/`.

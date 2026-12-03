@@ -13,7 +13,7 @@ const pendingRequests = new Map();
 const HEAVY_COMMANDS = new Set(["AUTOFILL_STATIC", "FILL_FORM", "INJECT_AI_ANSWERS"]);
 
 function commandTimeoutMs(command) {
-  if (HEAVY_COMMANDS.has(command)) return 45000;
+  if (HEAVY_COMMANDS.has(command) || command === "SUBMIT_FORM") return 45000;
   if (command === "OPEN_JOB_URL") return 20000;
   return 15000;
 }

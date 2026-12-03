@@ -10,11 +10,11 @@ const manifest = {
   name: "job-form-filler",
   display_name: "Job Form Filler",
   version: pkg.version,
-  description: "Fills job application forms from your local profile via the Job Form Filler Chrome extension. Never clicks Submit.",
+  description: "Fills job application forms from your local profile via the Job Form Filler Chrome extension. Submits only if you allow it in the extension.",
   long_description:
     "Connects Claude to the Job Form Filler Chrome extension. Standard fields are filled locally with zero tokens; " +
     "Claude only sees the remaining custom questions. Motivation questions are always left to you, and the final Submit " +
-    "button is never clicked automatically. Install the extension from the Chrome Web Store first.",
+    "button is clicked only if you tick the opt-in checkbox in the extension (off by default). Install the extension from the Chrome Web Store first.",
   author: { name: "Dmytro Bilukha" },
   homepage: "https://github.com/MIt9/job-form-filler",
   repository: { type: "git", url: "https://github.com/MIt9/job-form-filler" },
@@ -52,6 +52,7 @@ const manifest = {
     tool("fill_job_form", "Fill custom answers by field id."),
     tool("get_form_state", "Verify the current values in the form."),
     tool("click_button", "Click navigation buttons such as Continue (never Submit)."),
+    tool("submit_application", "Click the final Submit once (only if enabled in the extension popup)."),
     tool("get_submission_status", "Check whether the application was submitted."),
     tool("update_candidate_profile", "Write facts into the extension profile."),
     tool("save_job_application", "Save an application to the resume folder."),

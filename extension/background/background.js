@@ -315,7 +315,7 @@ async function ensureContentScriptInjected(tab) {
 }
 
 // Broadcast to all frames in the active tab (handles iframe embedded ATS)
-async function broadcastToAllFrames(tab, message) {
+async function broadcastToAllFrames(tab, message, withFrameId = false) {
   await ensureContentScriptInjected(tab);
 
   let frameIds = [0];
@@ -344,8 +344,64 @@ async function broadcastToAllFrames(tab, message) {
   );
 
   return settled
-    .filter((s) => s.status === "fulfilled" && s.value)
-    .map((s) => s.value);
+    .map((s, i) => {
+      if (s.status !== "fulfilled" || !s.value) return null;
+      return withFrameId ? { ...s.value, frameId: frameIds[i] } : s.value;
+    })
+    .filter(Boolean);
+}
+
+// submit_application: probe every frame, click in exactly one, once. Never retried.
+// Only popup.js writes ALLOW_SUBMIT_KEY; no bridge command can.
+const ALLOW_SUBMIT_KEY = "jff_allowSubmit";
+const SUBMIT_CONFIRM_WAIT_MS = 10000;
+async function submitForm(tab) {
+  const check = async () => broadcastToAllFrames(tab, { action: "SUBMIT_CHECK", tabUrl: tab.url || "" }, true);
+  const frames = await check();
+  const refuse = (reason, extra = {}) => ({ clicked: false, status: "refused", reason, ...extra });
+  if (!frames.length) return refuse("No response from the page");
+  const failed = frames.find((f) => f.error);
+  if (failed) return refuse(`Could not check the form: ${failed.error}`);
+  if (frames.some((f) => f.captcha)) return refuse("CAPTCHA present: the user must handle it");
+  if (frames.some((f) => f.submitClicked)) return refuse("Submit was already clicked on this page; never retried. Use get_submission_status.");
+  const done = frames.find((f) => f.status?.alreadyApplied || f.status?.matchedBy === "url");
+  if (done) return refuse("The page already reports a submitted application", { submission: done.status });
+  const count = frames.reduce((n, f) => n + f.count, 0);
+  const labels = frames.flatMap((f) => f.labels);
+  if (count !== 1) return refuse(count ? "Submit button is ambiguous" : "No final submit button found (is the form open?)", { buttons: labels });
+  const target = frames.find((f) => f.count === 1);
+  if (target.problems.length) return refuse("The form is not ready", { problems: target.problems });
+
+  const click = await new Promise((resolve) => {
+    chrome.tabs.sendMessage(tab.id, { action: "SUBMIT_CLICK", tabUrl: tab.url || "" }, { frameId: target.frameId }, (res) => {
+      // No reply (page navigated away): the click may have happened, so never send it again.
+      resolve(chrome.runtime.lastError || !res ? { clicked: "unknown", reason: chrome.runtime.lastError?.message } : res);
+    });
+  });
+  if (click.clicked === false) return refuse(click.reason, { problems: click.problems });
+
+  let submission = null;
+  let confirmed = false;
+  for (const end = Date.now() + SUBMIT_CONFIRM_WAIT_MS; !confirmed && Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      tab = await chrome.tabs.get(tab.id);
+      const results = await broadcastToAllFrames(tab, { action: "GET_SUBMISSION_STATUS", tabUrl: tab.url || "" });
+      submission = results.find((r) => r.isSubmitted) || results[0] || submission;
+    } catch (e) {
+      submission = { isSubmitted: false, url: tab.url, error: e.message };
+    }
+    // Success text that was already on the page before the click proves nothing.
+    confirmed = !!submission?.isSubmitted && (!frames.some((f) => f.status?.isSubmitted) || submission.matchedBy === "url");
+  }
+  const out = { clicked: click.clicked, button: labels[0], status: confirmed ? "confirmed" : "unverified", submission };
+  if (!confirmed) {
+    try {
+      const after = await check();
+      out.pageShows = { captcha: after.some((f) => f.captcha), problems: after.flatMap((f) => f.problems || []) };
+    } catch (e) {}
+  }
+  return out;
 }
 
 
@@ -658,6 +714,18 @@ async function handleBridgeMessage(message) {
       } catch (e) {}
       sendBridgeResponse(requestId, { success: true, data: { ...result, formState } });
 
+    } else if (command === "SUBMIT_FORM") {
+      if ((await chrome.storage.local.get(ALLOW_SUBMIT_KEY))[ALLOW_SUBMIT_KEY] !== true) {
+        sendBridgeResponse(requestId, { error: 'Submitting is disabled. Only the user can enable it: tick "Allow submitting without me" in the Job Form Filler popup.' });
+        return;
+      }
+      // A final submit never falls back to a guessed tab (e.g. when the requested one was closed).
+      const wanted = p.tabId ?? (await getPinnedTabId());
+      if (wanted == null || Number(wanted) !== activeTab.id) {
+        sendBridgeResponse(requestId, { error: wanted == null ? "submit_application needs an explicit target: pass tabId or call use_tab first (see list_tabs)." : `Tab ${wanted} is not available; nothing was clicked. Call list_tabs.` });
+        return;
+      }
+      sendBridgeResponse(requestId, { success: true, data: await submitForm(activeTab) });
     } else if (command === "GET_SUBMISSION_STATUS") {
       const results = await broadcastToAllFrames(activeTab, { action: "GET_SUBMISSION_STATUS", tabUrl: activeTab.url || "" });
       const status = results.find((r) => r.isSubmitted) || results[0] || { isSubmitted: false };

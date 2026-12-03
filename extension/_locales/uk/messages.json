@@ -59,7 +59,8 @@
   "howTo1": { "message": "Запустіть міст: <code>npm run bridge</code> у папці проєкту (порт 8765)" },
   "howTo2": { "message": "Або підключіть MCP-сервер: <code>bin/mcp.js</code>" },
   "howTo3": { "message": "Асистент зможе сам викликати <code>get_active_job_form</code> та <code>fill_job_form</code>." },
-  "footer": { "message": "🔒 Кнопка остаточної відправки ніколи не натискається автоматично." },
+  "allowSubmitLabel": { "message": "Дозволити відправку без моєї участі (будь-яка вкладка). Підключений асистент зможе натиснути фінальну кнопку." },
+  "footer": { "message": "🔒 Кнопка остаточної відправки не натискається автоматично без вашого дозволу." },
 
   "profileSaved": { "message": "Профіль збережено." },
   "profileImported": { "message": "Профіль імпортовано." },

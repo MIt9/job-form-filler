@@ -4,7 +4,7 @@
 Job Form Filler
 
 ## Summary (max 132 chars)
-Fill job application forms from your local profile in seconds. Never auto-submits. Optional AI for custom questions.
+Fill job application forms from your local profile in seconds. No auto-submit by default. Optional AI.
 
 ## Category
 Productivity
@@ -18,7 +18,7 @@ How it works
 • Fill your profile once (or import it).
 • Open an application form and click "Fill standard fields".
 • Review what was filled. The extension highlights it and tells you what is missing.
-• You press Submit. The extension never does.
+• You press Submit. The extension does it for you only if you explicitly enable that option (off by default).
 
 Optional: connect an AI assistant (Claude Code or Claude Desktop via MCP) to answer only the custom questions, using a compact job summary instead of raw page dumps or screenshots. Motivation and behavioural questions are never auto-written. They are returned to you.
 

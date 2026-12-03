@@ -1,6 +1,6 @@
 # Privacy Policy: Job Form Filler
 
-_Last updated: 2026-10-11_
+_Last updated: 2026-12-03_
 
 Job Form Filler is a Chrome extension (and optional local MCP server) that fills job application forms from a profile you enter yourself.
 
@@ -28,7 +28,7 @@ Job Form Filler is a Chrome extension (and optional local MCP server) that fills
 | `<all_urls>` (optional, off by default) | Only if you enable "Work on any website" for custom career pages. You can revoke it any time in `chrome://extensions`. |
 
 ## Safety
-The extension never clicks the final Submit button. You review and submit yourself.
+By default the extension never clicks the final Submit button: you review and submit yourself. Only if you tick "Allow submitting without me" in the popup (off by default) may a connected assistant submit an application form through the local bridge.
 
 ## Children
 Not directed at children.
