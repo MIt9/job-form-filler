@@ -67,7 +67,7 @@ function load(html, url = "https://example.com/apply") {
     const labels = fields.map((f) => f.label);
     assert(labels.includes("First name") && labels.includes("Email"), `application fields present, got ${JSON.stringify(labels)}`);
     assert(!labels.some((l) => /without domain|search/i.test(l)), `noise must be excluded, got ${JSON.stringify(labels)}`);
-    assert.strictEqual(fields.find((f) => f.label === "First name").required, false); // no required attr in this markup
+    assert.strictEqual(fields.find((f) => f.label === "First name").required, true); // no required attr, but the label carries a "*" marker
     p.close();
   }
 
