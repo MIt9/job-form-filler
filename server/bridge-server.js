@@ -285,7 +285,9 @@ function startBridgeServer() {
     if (url.pathname === "/api/resume-pdf" && req.method === "GET") {
       try {
         const profiles = loadProfiles().profiles;
-        const profile = profiles[url.searchParams.get("profile")] || Object.values(profiles).find((p) => p.pdfPath);
+        const wanted = url.searchParams.get("profile");
+        // An explicit unknown variant must not silently return another role's resume.
+        const profile = wanted ? profiles[wanted] : Object.values(profiles).find((p) => p.pdfPath);
 
         if (!profile?.pdfPath) {
           res.writeHead(404, { "Content-Type": "application/json" });
