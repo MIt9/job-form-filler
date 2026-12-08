@@ -514,12 +514,13 @@
   // Resume source: file uploaded in the popup (chrome.storage) first, then the optional
   // bridge (per-role PDF from RESUME_REPO_PATH), fetched via the background worker to bypass page CSP.
   async function getResumeFile(profileKey) {
-    let src = (await chrome.storage.local.get("resumeFile")).resumeFile;
-    if (!src?.base64) {
-      src = await new Promise((resolve) =>
-        chrome.runtime.sendMessage({ action: "FETCH_RESUME_BLOB", profileKey }, (resp) => resolve(resp))
-      );
-    }
+    const fetchVariant = () => new Promise((resolve) =>
+      chrome.runtime.sendMessage({ action: "FETCH_RESUME_BLOB", profileKey }, (resp) => resolve(resp))
+    );
+    // An explicit role variant wins over the stored file (which may be left over from another application).
+    let src = profileKey ? await fetchVariant() : null;
+    if (!src?.base64) src = (await chrome.storage.local.get("resumeFile")).resumeFile;
+    if (!src?.base64 && !profileKey) src = await fetchVariant();
     if (!src?.base64) return null;
     const bytes = Uint8Array.from(atob(src.base64), (c) => c.charCodeAt(0));
     const type = src.mimeType || "application/pdf";
