@@ -226,7 +226,7 @@
 
   // Plain-div dropdown without ARIA: a focusable/button-like element whose class says select/dropdown and
   // that holds no native control. Options only exist after it is opened, so they are read on fill.
-  const CUSTOM_SELECT_SELECTOR = "[tabindex='0'][class*='select' i], [tabindex='0'][class*='dropdown' i], [role='button'][class*='select' i], [role='button'][class*='dropdown' i]";
+  const CUSTOM_SELECT_SELECTOR = "[tabindex='0'][class*='select' i], [tabindex='0'][class*='dropdown' i], [role='button'][class*='select' i], [role='button'][class*='dropdown' i], div[tabindex='0'][aria-expanded], div[role='button'][aria-expanded], div[aria-haspopup]:not([aria-haspopup='false']):not([aria-haspopup='dialog'])";
   function isCustomSelect(el) {
     return (
       el.matches?.(CUSTOM_SELECT_SELECTOR) &&
@@ -1082,6 +1082,19 @@
     return false;
   }
 
+  // Required marker in the visible label (asterisk / .required) for controls without required/aria-required.
+  function hasRequiredMark(el) {
+    const labels = Array.from(el.labels || []);
+    const wrap = el.closest("label");
+    if (wrap && !labels.includes(wrap)) labels.push(wrap);
+    // Non-labelable controls (div dropdowns): the label is a sibling inside the same field wrapper.
+    if (!labels.length && !/^(input|select|textarea)$/i.test(el.tagName)) {
+      const sib = el.parentElement?.querySelector(":scope > label, :scope > legend");
+      if (sib) labels.push(sib);
+    }
+    return labels.some((l) => /required/i.test(String(l.className)) || /[*✱]\s*$/.test((l.textContent || "").trim()) || !!l.querySelector(".required, [class*='required' i]"));
+  }
+
   // Scan all form fields on page
   function scanFormFields() {
     let rawElements = Array.from(
@@ -1248,7 +1261,7 @@
         name: el.name,
         id: el.id,
         placeholder: el.placeholder || "",
-        required: el.required || el.getAttribute("aria-required") === "true",
+        required: el.required || el.getAttribute("aria-required") === "true" || hasRequiredMark(el),
         defaultChecked: !!el.defaultChecked,
         maxLength: el.maxLength > 0 ? el.maxLength : findCharLimit(el),
         minLength: el.minLength > 0 ? el.minLength : undefined,

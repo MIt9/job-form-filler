@@ -153,5 +153,26 @@ function load(html, url = "https://example.com/apply") {
     console.log("✔ custom div dropdown");
   }
 
+  // D2) div dropdown without select/dropdown class, only aria-expanded; asterisk label marks it required
+  {
+    const p = load(`<body><form>
+      <label for="n">Name</label><input id="n">
+      <div class="field"><label>Country *</label>
+        <div class="x1" tabindex="0" aria-expanded="false">Choose</div>
+      </div>
+      <label><input type="checkbox" id="c"> I agree *</label>
+    </form></body>`);
+    const fields = await p.send({ action: "SCAN_FIELDS" });
+    const f = fields.find((x) => /country/i.test(x.label));
+    assert(f, `aria-only div select listed, got ${JSON.stringify(fields.map((x) => x.label))}`);
+    const state = (await p.send({ action: "GET_FORM_STATE", maxValueLength: 50, includeEmpty: true })).fields;
+    assert.strictEqual(state.find((x) => /country/i.test(x.label)).required, true, "div dropdown with * label is required");
+    const consent = state.find((x) => x.type === "checkbox");
+    assert(consent, `consent listed, got ${JSON.stringify(state)}`);
+    assert.strictEqual(consent.required, true, "consent with * label is required");
+    p.close();
+    console.log("✔ aria-only div dropdown + required marker");
+  }
+
   console.log("✔ Gap tests passed!");
 })().catch((e) => { console.error(e); process.exit(1); });
