@@ -154,6 +154,27 @@ function load(html, url = "https://example.com/apply") {
     assert.strictEqual(q.document.getElementById("ph").files.length, 0, "no file attached to the photo input");
     assert.strictEqual(q.document.getElementById("n").value, "Dmytro");
     q.close();
+
+    // "attached" is checked again at the end: an input the page resets after the change event is reported.
+    const resumeForm = `<body><form><label for="n">First name</label><input id="n" name="first_name">
+      <label for="e">Email</label><input id="e" name="email"><label for="rs">Resume</label><input id="rs" type="file" accept=".pdf"></form></body>`;
+    const data = { personal: { firstName: "Dmytro", email: "d@example.com" } };
+    const kept = load(resumeForm);
+    const keptReport = await kept.send({ action: "AUTOFILL_STATIC", candidateData: data });
+    assert.strictEqual(keptReport.resume, "attached");
+    assert.strictEqual(keptReport.resumeInputCheck.inputs, 1);
+    assert.strictEqual(keptReport.resumeInputCheck.withFile, 1);
+    assert.strictEqual(keptReport.resumeNote, undefined);
+    kept.close();
+
+    const reset = load(resumeForm);
+    reset.document.getElementById("rs").addEventListener("change", (e) => { e.target.__files = null; });
+    const resetReport = await reset.send({ action: "AUTOFILL_STATIC", candidateData: data });
+    assert.strictEqual(resetReport.resume, "attached", "the existing resume status keeps its meaning");
+    assert.strictEqual(resetReport.resumeInputCheck.inputs, 1);
+    assert.strictEqual(resetReport.resumeInputCheck.withFile, 0);
+    assert.match(resetReport.resumeNote, /input\.files is empty/);
+    reset.close();
   }
 
   // 3) Option labels and groups: one checkbox-group, readable radio options, fill by option text (commas inside labels).

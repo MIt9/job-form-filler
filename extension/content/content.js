@@ -528,6 +528,9 @@
     return new File([bytes], resumeNameOverride || src.fileName || "resume.pdf", { type, lastModified: Date.now() });
   }
 
+  // File inputs we assigned a resume to in the current autofill run, re-read at the end (resumeInputCheck).
+  let attachedResumeInputs = [];
+
   // Helper: Attach resume file via DataTransfer
   async function attachResumeFile(inputEl, profileKey) {
     try {
@@ -568,6 +571,7 @@
       } catch (e) {}
 
       inputEl.setAttribute("data-autofill-highlight", "1");
+      if (!attachedResumeInputs.includes(inputEl)) attachedResumeInputs.push(inputEl);
       console.log("[Job Form Filler] Successfully attached resume PDF:", file.name, `(${file.size} bytes)`);
       return true;
     } catch (err) {
@@ -2127,6 +2131,7 @@
 
     await waitForSettle();
     resumeNameOverride = data.profiles?.[profileKey]?.resumeFileName || null;
+    attachedResumeInputs = [];
     await fillStaticPass(data, profileKey, report, false);
     await ensureIntlTelDialCode(data, report);
     await selectSavedResumeCard(resumeNameOverride, report);
@@ -2146,6 +2151,14 @@
       : resumeFailed
         ? { failed: resumeFailed.reason || "resume not attached" }
         : { failed: "no resume input found" };
+    // "attached" only means we assigned the file. Some pages (Frappe, CATS) reset the input afterwards, others
+    // (dropzone libraries) consume it into their own state and clear it on purpose: report what the inputs show
+    // now and let the caller confirm with get_form_state. `resume` stays as it was.
+    if (attachedResumeInputs.length) {
+      const still = attachedResumeInputs.filter((i) => i.isConnected && i.files?.length).length;
+      report.resumeInputCheck = { inputs: attachedResumeInputs.length, withFile: still };
+      if (!still) report.resumeNote = "input.files is empty after attach: the page may have reset the input or taken the file into its own widget; confirm with get_form_state before relying on it";
+    }
     return report;
   }
 
