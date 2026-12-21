@@ -275,6 +275,16 @@ function createMockFetch() {
     assert.strictEqual(extractRequirements("Qualifications\n• Go\nEqual opportunities employer"), "Qualifications\n• Go");
     assert.strictEqual(extractRequirements("Обов’язкові вимоги\n• Go\nБуде перевагою\n• SQL"), "Обов’язкові вимоги\n• Go");
     assert.strictEqual(extractRequirements("Що для нас важливо:\n• Go\nЩо ми пропонуємо:\nЧай"), "Що для нас важливо:\n• Go");
+    // perk bullets that mention skills/requirements words are not a requirements start
+    const perks = "• Career support: mentoring, courses and your skills growth\n• Legal assistance\n• Professional development: required skills training budget for every colleague here\nWhy choose us?\nWhat makes you a great fit:\n• Go\n• SQL";
+    assert.strictEqual(extractRequirements(perks), "What makes you a great fit:\n• Go\n• SQL");
+    assert.strictEqual(extractRequirements("• Legal assistance\n• Medical insurance"), null);
+    assert.strictEqual(extractRequirements("We expect that you:\n• Go\nWe offer\nTea"), "We expect that you:\n• Go");
+    assert.strictEqual(extractRequirements("What you have:\n• Go\nPerks\nTea"), "What you have:\n• Go");
+    assert.strictEqual(extractRequirements("Що ми чекаємо від кандидата:\n• Go\nУмови:\nЧай"), "Що ми чекаємо від кандидата:\n• Go");
+    assert.strictEqual(extractRequirements("Що ми чекаю від тебе\n• Go"), "Що ми чекаю від тебе\n• Go");
+    // soft hyphens and zero-width characters inside a heading
+    assert.strictEqual(extractRequirements("Ви\u00adмо\u00adги:\n• Go\nBen\u200befits\nTea"), "Вимоги:\n• Go");
     // a plain intro sentence is not a heading
     assert.strictEqual(cut("<p>Шукаємо розробника у команду.</p><p>Обов'язки</p><p>Писати код</p>"), null);
   }
