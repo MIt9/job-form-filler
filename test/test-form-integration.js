@@ -9,7 +9,7 @@ const { JSDOM } = require("jsdom");
 const ext = path.join(__dirname, "..", "extension");
 const read = (p) => fs.readFileSync(path.join(ext, p), "utf8");
 
-function load(html, url = "https://example.com/apply") {
+function load(html, url = "https://example.com/apply", extraStore = {}) {
   const dom = new JSDOM(html, { runScripts: "outside-only", url, pretendToBeVisual: true });
   const w = dom.window;
   let listener = null;
@@ -19,7 +19,7 @@ function load(html, url = "https://example.com/apply") {
       local: {
         // A stored resume so attachResumeFile works; callback and promise styles are both used by content.js.
         get: (k, cb) => {
-          const res = { resumeFile: { base64: "eA==", fileName: "resume.pdf", mimeType: "application/pdf" } };
+          const res = { resumeFile: { base64: "eA==", fileName: "resume.pdf", mimeType: "application/pdf" }, ...extraStore };
           return cb ? cb(res) : Promise.resolve(res);
         }
       }
@@ -259,6 +259,33 @@ function load(html, url = "https://example.com/apply") {
     const state = (await p.send({ action: "GET_FORM_STATE", maxValueLength: 60, includeEmpty: true })).fields;
     assert.strictEqual(state.find((f) => f.label === "Resume").filled, true);
     p.close();
+  }
+
+  // 6b) A separate "Cover letter" FILE input (Ashby): empty until attach_cover_letter stored a fresh file; a stale or
+  //     missing one is reported with the reason and never attached; the resume input is not touched by it.
+  {
+    const page = `<body><form>
+      <label for="n">Name</label><input id="n" name="name">
+      <div><label for="rs">Resume</label><input id="rs" type="file" required></div>
+      <div><label for="cl">Cover letter</label><input id="cl" type="file" required></div>
+      <button type="submit">Submit Application</button></form></body>`;
+    const cand = { personal: { firstName: "Dmytro", lastName: "Bilukha", email: "d@example.com" } };
+    const cl = { base64: "eA==", fileName: "cover-letter.pdf", mimeType: "application/pdf" };
+    const fresh = load(page, undefined, { coverLetterFile: { ...cl, savedAt: Date.now() } });
+    const r1 = await fresh.send({ action: "AUTOFILL_STATIC", candidateData: cand });
+    assert.strictEqual(fresh.document.getElementById("cl").files.length, 1, "fresh cover letter attached");
+    assert.strictEqual(fresh.document.getElementById("cl").files[0].name, "cover-letter.pdf");
+    assert.strictEqual(fresh.document.getElementById("rs").files[0].name, "resume.pdf", "resume input keeps the resume");
+    assert.strictEqual(r1.coverLetter, "attached");
+    fresh.close();
+    for (const [name, store] of [["none stored", {}], ["stale", { coverLetterFile: { ...cl, savedAt: Date.now() - 2 * 60 * 60 * 1000 } }]]) {
+      const q = load(page, undefined, store);
+      const r2 = await q.send({ action: "AUTOFILL_STATIC", candidateData: cand });
+      assert.strictEqual(q.document.getElementById("cl").files.length, 0, `${name}: nothing attached`);
+      assert.match(r2.coverLetter.failed, /attach_cover_letter/, name);
+      assert.strictEqual(q.document.getElementById("rs").files.length, 1, `${name}: resume still attached`);
+      q.close();
+    }
   }
 
   // 5) Submission detection: URL patterns (Teamtailor /connect/dashboard, Recruitee /applied) and page text.

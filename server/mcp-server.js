@@ -222,6 +222,17 @@ const TOOLS = [
     }
   },
   {
+    name: "attach_cover_letter",
+    description: "Stores the cover letter FILE (PDF/DOCX, up to 5 MB) for the application in progress, so autofill_static_fields attaches it to a separate 'Cover letter' file input (Ashby, Greenhouse...). Call it before autofill_static_fields; the report then has coverLetter: \"attached\" or the reason it was not. The extension ignores the file after one hour, so a letter for another company is never reused; pass clear: true to drop it earlier.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute path to the cover letter PDF/DOCX of this application" },
+        clear: { type: "boolean", description: "Remove the stored cover letter instead (no path needed)" }
+      }
+    }
+  },
+  {
     name: "get_candidate_profile",
     description: "Returns the candidate profile from the extension (contacts, links, work, legal) plus the selected role variant's resume markdown when a resume repo is configured (RESUME_REPO_PATH). The resume is the only source of experience facts.",
     inputSchema: {
@@ -391,6 +402,11 @@ async function callTool(name, args = {}) {
           "The resume was not attached. Tell the user to upload it once in the extension popup (Profile tab, PDF/DOCX up to 5 MB); " +
           "autofill then attaches it. Do not search the user's disk for resume files.";
       }
+      if (result?.coverLetter && typeof result.coverLetter === "object") {
+        result.coverLetterHint =
+          "The form has a Cover letter FILE input that is still empty. Call attach_cover_letter({path}) with this application's cover letter PDF, " +
+          "then autofill_static_fields again. If it still fails, the user attaches the file by hand.";
+      }
       return result;
     }
     case "get_active_job_form": {
@@ -442,6 +458,15 @@ async function callTool(name, args = {}) {
       const base64 = buf.toString("base64");
       const fileName = require("path").basename(args.path);
       return callBridge("ATTACH_RESUME", { base64, fileName, mimeType: fileName.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream" });
+    }
+    case "attach_cover_letter": {
+      if (args.clear) return callBridge("ATTACH_COVER_LETTER", { clear: true });
+      if (!args.path || typeof args.path !== "string") throw new Error("path parameter is required");
+      const fileName = require("path").basename(args.path);
+      if (!/\.(pdf|docx?|rtf|txt)$/i.test(fileName)) throw new Error("cover letter must be a PDF, DOC, DOCX, RTF or TXT file");
+      const buf = fs.readFileSync(args.path);
+      if (buf.length > 5 * 1024 * 1024) throw new Error("cover letter file is over 5 MB");
+      return callBridge("ATTACH_COVER_LETTER", { base64: buf.toString("base64"), fileName, mimeType: /\.pdf$/i.test(fileName) ? "application/pdf" : "application/octet-stream" });
     }
     case "get_candidate_profile":
       return getCandidateProfile(args.profileKey);

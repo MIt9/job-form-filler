@@ -531,15 +531,31 @@
   // File inputs we assigned a resume to in the current autofill run, re-read at the end (resumeInputCheck).
   let attachedResumeInputs = [];
 
+  // A cover letter file stored by the MCP tool attach_cover_letter. It belongs to ONE application, so a copy
+  // older than COVER_LETTER_MAX_AGE_MS is ignored: a letter for another company must never be attached by accident.
+  const COVER_LETTER_MAX_AGE_MS = 60 * 60 * 1000;
+  async function getCoverLetterFile() {
+    const src = (await chrome.storage.local.get("coverLetterFile")).coverLetterFile;
+    if (!src?.base64 || !(Date.now() - (src.savedAt || 0) <= COVER_LETTER_MAX_AGE_MS)) return null;
+    const bytes = Uint8Array.from(atob(src.base64), (c) => c.charCodeAt(0));
+    return new File([bytes], src.fileName || "cover-letter.pdf", { type: src.mimeType || "application/pdf", lastModified: Date.now() });
+  }
+
   // Helper: Attach resume file via DataTransfer
   async function attachResumeFile(inputEl, profileKey) {
-    try {
-      const file = await getResumeFile(profileKey);
-      if (!file) {
-        console.warn("[Job Form Filler] No resume file: upload one in the popup Profile tab.");
-        return false;
-      }
+    const file = await getResumeFile(profileKey).catch(() => null);
+    if (!file) {
+      console.warn("[Job Form Filler] No resume file: upload one in the popup Profile tab.");
+      return false;
+    }
+    const ok = await attachFileToInput(inputEl, file);
+    if (ok && !attachedResumeInputs.includes(inputEl)) attachedResumeInputs.push(inputEl);
+    return ok;
+  }
 
+  // Assigns a File to a file input (DataTransfer + change events + dropzone drop events).
+  async function attachFileToInput(inputEl, file) {
+    try {
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(file);
 
@@ -571,8 +587,7 @@
       } catch (e) {}
 
       inputEl.setAttribute("data-autofill-highlight", "1");
-      if (!attachedResumeInputs.includes(inputEl)) attachedResumeInputs.push(inputEl);
-      console.log("[Job Form Filler] Successfully attached resume PDF:", file.name, `(${file.size} bytes)`);
+      console.log("[Job Form Filler] Successfully attached file:", file.name, `(${file.size} bytes)`);
       return true;
     } catch (err) {
       console.warn("[Job Form Filler] File upload injection error:", err.message);
@@ -2044,6 +2059,26 @@
       // Small natural micro-delay between fields to avoid instantaneous bot detection
       await sleep(25 + Math.random() * 35);
     }
+
+    // Separate "Cover letter" FILE input (Ashby, Greenhouse...): filled only from a letter the agent stored with
+    // attach_cover_letter for this application; never invented. report.coverLetter says what happened.
+    const coverFields = fields.filter((f) => f.classification.key === "coverLetterFile" && !isFilled(f));
+    for (const field of coverFields) {
+      const el = field.element;
+      const fileInput = el.type === "file"
+        ? el
+        : el.querySelector?.('input[type="file"]') || el.closest("[class*='upload'], [class*='cover' i]")?.querySelector('input[type="file"]');
+      if (!fileInput || fileInput.files?.length) continue;
+      const file = await getCoverLetterFile();
+      if (file && (await attachFileToInput(fileInput, file))) {
+        changed++;
+        (retry ? report.refilled : report.filled).push(retry ? field.label : { label: field.label, key: "coverLetterFile" });
+        report.coverLetter = "attached";
+      } else if (!retry) {
+        report.coverLetter = { failed: file ? "cover letter input did not take the file" : "no fresh cover letter stored: call attach_cover_letter({path}) for this application, then autofill again" };
+      }
+    }
+    if (!retry && !coverFields.length && fields.some((f) => f.classification.key === "coverLetterFile")) report.coverLetter = report.coverLetter || "already filled";
 
     // Deel/MUI-style "Upload your resume" button that only mounts its <input type=file> on click.
     if (!retry && !resumeAttached && !fields.some((f) => f.classification.key === "resumeFile")) {

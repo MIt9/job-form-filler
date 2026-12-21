@@ -422,7 +422,7 @@ async function handleBridgeMessage(message) {
   // Resolve target tab: explicit tabId wins; otherwise fall back to the OS-active tab.
   // Order: explicit tabId > use_tab pin > newest tab holding a form > OS-active tab.
   let activeTab = null;
-  const TAB_FREE = ["GET_PROFILE", "SET_PROFILE", "OPEN_JOB_URL", "FOCUS_TAB", "CHECK_ACCESS", "LIST_TABS", "USE_TAB", "CLEAR_TAB", "ATTACH_RESUME", "GET_GRANTED_HOSTS"];
+  const TAB_FREE = ["GET_PROFILE", "SET_PROFILE", "OPEN_JOB_URL", "FOCUS_TAB", "CHECK_ACCESS", "LIST_TABS", "USE_TAB", "CLEAR_TAB", "ATTACH_RESUME", "ATTACH_COVER_LETTER", "GET_GRANTED_HOSTS"];
   if (p.tabId != null) {
     try { activeTab = await chrome.tabs.get(Number(p.tabId)); } catch (e) { activeTab = null; }
   }
@@ -653,12 +653,24 @@ async function handleBridgeMessage(message) {
           failed: pick("failed"),
           refilled: pick("refilled"),
           needsHumanDecision: pick("needsHumanDecision"),
+          coverLetter: results.map((r) => r.coverLetter).find(Boolean),
           resume: (await chrome.storage.local.get("resumeFile")).resumeFile?.base64 ? "attached" : "failed(no resume uploaded)"
         }
       });
     } else if (command === "ATTACH_RESUME") {
       const { base64, fileName, mimeType } = payload || {};
       await chrome.storage.local.set({ resumeFile: { base64, fileName, mimeType } });
+      sendBridgeResponse(requestId, { success: true, data: { attached: true, fileName } });
+      return;
+    } else if (command === "ATTACH_COVER_LETTER") {
+      // One cover letter file for the application in progress; content.js ignores it after an hour.
+      if (payload?.clear) {
+        await chrome.storage.local.remove("coverLetterFile");
+        sendBridgeResponse(requestId, { success: true, data: { cleared: true } });
+        return;
+      }
+      const { base64, fileName, mimeType } = payload || {};
+      await chrome.storage.local.set({ coverLetterFile: { base64, fileName, mimeType, savedAt: Date.now() } });
       sendBridgeResponse(requestId, { success: true, data: { attached: true, fileName } });
       return;
     } else if (command === "GET_GRANTED_HOSTS") {
