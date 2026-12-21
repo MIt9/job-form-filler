@@ -261,6 +261,30 @@ function load(html, url = "https://example.com/apply", extraStore = {}) {
     p.close();
   }
 
+  // 6a) Resume input already holding a file: kept by plain autofill; replaced only by a fresh explicit attach_resume
+  //     with a different name; the same name is not re-attached.
+  {
+    const page = `<body><form><label for="rs">Resume</label><input id="rs" type="file"></form></body>`;
+    const cand = { personal: { firstName: "Ann", lastName: "Doe", email: "a@example.com" } };
+    const old = { name: "old.pdf" };
+    const run = async (store, held) => {
+      const p = load(page, undefined, store);
+      const input = p.document.getElementById("rs");
+      if (held) input.__files = [held];
+      await p.send({ action: "AUTOFILL_STATIC", candidateData: cand });
+      const name = input.files[0]?.name;
+      p.close();
+      return { name, same: input.files[0] === held };
+    };
+    const fresh = { resumeFile: { base64: "eA==", fileName: "new.pdf", mimeType: "application/pdf", savedAt: Date.now() } };
+    assert.strictEqual((await run(fresh, old)).name, "new.pdf", "explicit new resume replaces a different attached file");
+    const same = { name: "new.pdf" };
+    assert.strictEqual((await run(fresh, same)).same, true, "same file name is left alone");
+    assert.strictEqual((await run({}, old)).name, "old.pdf", "no explicit attach keeps the existing file");
+    const stale = { resumeFile: { ...fresh.resumeFile, savedAt: Date.now() - 2 * 60 * 60 * 1000 } };
+    assert.strictEqual((await run(stale, old)).name, "old.pdf", "stale stored resume never overwrites");
+  }
+
   // 6b) A separate "Cover letter" FILE input (Ashby): empty until attach_cover_letter stored a fresh file; a stale or
   //     missing one is reported with the reason and never attached; the resume input is not touched by it.
   {

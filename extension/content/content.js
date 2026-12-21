@@ -528,6 +528,12 @@
     return new File([bytes], resumeNameOverride || src.fileName || "resume.pdf", { type, lastModified: Date.now() });
   }
 
+  // True when attach_resume stored a file in the last hour (ATTACH_RESUME writes savedAt).
+  async function hasFreshStoredResume() {
+    const src = (await chrome.storage.local.get("resumeFile")).resumeFile;
+    return !!(src?.base64 && Date.now() - (src.savedAt || 0) <= 60 * 60 * 1000);
+  }
+
   // File inputs we assigned a resume to in the current autofill run, re-read at the end (resumeInputCheck).
   let attachedResumeInputs = [];
 
@@ -1985,6 +1991,9 @@
     formLang = pageLanguage(fields);
     let resumeAttached = false;
     let changed = 0;
+    // A resume stored by attach_resume within the last hour is an explicit choice for THIS application: a resume
+    // input that already holds a file with a different name is replaced by it. Otherwise a held file is never touched.
+    const explicitResume = await hasFreshStoredResume();
 
     // Several file inputs: the resume goes only into a confidently identified one (never "Photo"/"Video").
     const fileFields = fields.filter((f) => f.classification.key === "resumeFile");
@@ -2005,7 +2014,7 @@
     for (const field of fields) {
       if (field.type === "consent" || field.classification?.type === "consent") continue;
       const { tier, key, learnedVal } = field.classification;
-      if (tier !== 1 || isFilled(field)) continue;
+      if (tier !== 1 || (isFilled(field) && !(explicitResume && key === "resumeFile"))) continue;
       const entry = { label: field.label, key };
 
       // "Authorized to work in the selected location" while that location is "Other": no honest default.
@@ -2028,7 +2037,11 @@
           ? el
           : el.querySelector?.('input[type="file"]') ||
             el.closest(".MuiFormControl-root, [class*='upload'], [class*='resume']")?.querySelector('input[type="file"]');
-        if (!fileInput || fileInput.files?.length) continue;
+        if (!fileInput) continue;
+        if (fileInput.files?.length) {
+          const want = explicitResume ? (await getResumeFile(profileKey).catch(() => null))?.name : null;
+          if (!want || fileInput.files[0].name === want) continue; // same file (or no explicit file): leave it
+        }
         const attached = await attachResumeFile(fileInput, profileKey);
         resumeAttached = resumeAttached || attached;
         if (attached) {

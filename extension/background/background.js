@@ -659,7 +659,7 @@ async function handleBridgeMessage(message) {
       });
     } else if (command === "ATTACH_RESUME") {
       const { base64, fileName, mimeType } = payload || {};
-      await chrome.storage.local.set({ resumeFile: { base64, fileName, mimeType } });
+      await chrome.storage.local.set({ resumeFile: { base64, fileName, mimeType, savedAt: Date.now() } });
       sendBridgeResponse(requestId, { success: true, data: { attached: true, fileName } });
       return;
     } else if (command === "ATTACH_COVER_LETTER") {
