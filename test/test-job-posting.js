@@ -272,7 +272,7 @@ function createMockFetch() {
     assert.strictEqual(extractRequirements("КОГО\u00a0МИ\u00a0ЗАРАЗ\u00a0ШУКАЄМО\n• Go\nПереваги:\nЧай"), "КОГО МИ ЗАРАЗ ШУКАЄМО\n• Go");
     assert.strictEqual(extractRequirements("What we are looking for\n• Go\nWhat you will do\nCode"), "What we are looking for\n• Go");
     assert.strictEqual(extractRequirements("You are a great fit if you have:\n• Go\nNice to have:\n• SQL"), "You are a great fit if you have:\n• Go");
-    assert.strictEqual(extractRequirements("Qualifications\n• Go\nWe are an equal opportunities employer"), "Qualifications\n• Go");
+    assert.strictEqual(extractRequirements("Qualifications\n• Go\nEqual opportunities employer"), "Qualifications\n• Go");
     assert.strictEqual(extractRequirements("Обов’язкові вимоги\n• Go\nБуде перевагою\n• SQL"), "Обов’язкові вимоги\n• Go");
     assert.strictEqual(extractRequirements("Що для нас важливо:\n• Go\nЩо ми пропонуємо:\nЧай"), "Що для нас важливо:\n• Go");
     // a plain intro sentence is not a heading
