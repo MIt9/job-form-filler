@@ -267,10 +267,11 @@ function load(html, url = "https://example.com/apply", extraStore = {}) {
     const page = `<body><form><label for="rs">Resume</label><input id="rs" type="file"></form></body>`;
     const cand = { personal: { firstName: "Ann", lastName: "Doe", email: "a@example.com" } };
     const old = { name: "old.pdf" };
-    const run = async (store, held) => {
+    const run = async (store, held, marked = true) => {
       const p = load(page, undefined, store);
       const input = p.document.getElementById("rs");
       if (held) input.__files = [held];
+      if (held && marked) input.setAttribute("data-autofill-highlight", "1"); // set by the tool's own earlier attach
       await p.send({ action: "AUTOFILL_STATIC", candidateData: cand });
       const name = input.files[0]?.name;
       p.close();
@@ -278,6 +279,7 @@ function load(html, url = "https://example.com/apply", extraStore = {}) {
     };
     const fresh = { resumeFile: { base64: "eA==", fileName: "new.pdf", mimeType: "application/pdf", savedAt: Date.now() } };
     assert.strictEqual((await run(fresh, old)).name, "new.pdf", "explicit new resume replaces a different attached file");
+    assert.strictEqual((await run(fresh, old, false)).name, "old.pdf", "user-held file (no marker) is never replaced");
     const same = { name: "new.pdf" };
     assert.strictEqual((await run(fresh, same)).same, true, "same file name is left alone");
     assert.strictEqual((await run({}, old)).name, "old.pdf", "no explicit attach keeps the existing file");

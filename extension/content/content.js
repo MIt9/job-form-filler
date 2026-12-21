@@ -2040,7 +2040,8 @@
         if (!fileInput) continue;
         if (fileInput.files?.length) {
           const want = explicitResume ? (await getResumeFile(profileKey).catch(() => null))?.name : null;
-          if (!want || fileInput.files[0].name === want) continue; // same file (or no explicit file): leave it
+          // Leave it when: same file, no explicit file, or the user attached it by hand (no tool marker).
+          if (!want || fileInput.files[0].name === want || !fileInput.hasAttribute("data-autofill-highlight")) continue;
         }
         const attached = await attachResumeFile(fileInput, profileKey);
         resumeAttached = resumeAttached || attached;
