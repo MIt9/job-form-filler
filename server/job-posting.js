@@ -80,21 +80,25 @@ function htmlToPlainText(html) {
 
 function extractRequirements(descriptionText) {
   if (!descriptionText || typeof descriptionText !== "string") return null;
-  const lines = descriptionText.split("\n");
+  const lines = descriptionText.replace(/[\u00a0\u2007\u202f]/g, " ").split("\n");
   let startIndex = -1;
   let endIndex = -1;
 
-  const reqHeadingRegex = /^(?:[#*_\s-]*)(?:(?:basic|minimum|key|role|core|job)\s+)?(?:requirements|qualifications)|required for (?:this |the )?role|must[- ]haves?|the profile\b|what you(?:['’]ll| will)? (?:bring|need)|what we(?:['’]re| are)? looking for|who you are|your expertise|skills (?:&|and) experience|^(?:[#*_\s-]*)(?:(?:технічні |професійні |основні )?вимоги|очікування|(?:що )?(?:ми )?(?:очікуємо|вимагаємо)|що (?:нам )?потрібно(?:\s+від (?:тебе|вас|кандидата))?\s*:?\s*$|кого (?:ми )?шукаємо|(?:ми )?шукаємо[^.\n]*:\s*$|(?:необхідні|обов['’]язкові|ключові|потрібні|вимоги до)\s+(?:навички|знання|досвід)|необхідний досвід|від (?:кандидата|тебе|вас)(?=[\s:]|$)|ідеальний кандидат|ти нам підходиш|наш метч)/i;
-  const nextHeadingRegex = /^(?:[#*_\s-]*)(?:(?:preferred|bonus|nice to have)\s+(?:qualifications|skills)?|benefits|what we offer|perks|compensation|about (?:us|the team|the company)|(?:your )?responsibilities|what you(?:['’]ll| will)? do|how (?:to apply|we hire)|interview process|equal opportunity|will (?:definitely )?be a plus|what['’]s in it for you|you will be involved|обов['’]язки|(?:що )?(?:ми )?пропонуємо|про нас|про компанію|про про[єе]кт|буде (?:плюсом|перевагою)|у цій ролі ти|бажано|бажані|умови(?:\s+роботи)?\s*:?\s*$|переваги|бонуси|що (?:ти|ви) (?:отримаєш|отримаєте)|чим (?:тобі |вам )?(?:доведеться|прийдеться|займатимешся|займатиметесь)|завдання|задачі|що (?:потрібно|доведеться) (?:буде )?робити|відповідальність)/i;
+  const reqHeadingRegex = /^[#*_•–—\s-]*(?:(?:basic|minimum|key|role|core|job|essential|mandatory|required|must[- ]have)\s+)?(?:requirements|qualifications|skills)\b|required for (?:this |the )?role|must[- ]haves?|the profile\b|what you(?:['’]ll|\s+will)? (?:bring|need)|what we(?:['’]re|\s+are)? (?:looking for|expect)|what we expect|who we(?:['’]re|\s+are) looking for|you are a great fit if|you have these superpowers|what(?:['’]s| is) required|your skills|(?:tech|technical|required|essential)\s+(?:experience|skills|requirements)|re?qui?re?ments\s*:|who you are|your expertise|skills (?:&|and) experience|^[#*_•–—\s-]*(?:(?:технічні |професійні |основні )?вимоги|очікування|(?:що )?(?:ми )?(?:очікуємо|вимагаємо)|що (?:нам )?потрібно(?:\s+від (?:тебе|вас|кандидата))?\s*:?\s*$|кого (?:ми )?(?:зараз )?шукаємо|(?:ми )?шукаємо[^.\n]*:\s*$|(?:необхідні|обов['’]язкові|ключові|потрібні|вимоги до)\s+(?:навички|знання|досвід)|необхідний досвід|(?:обов['’]язкові\s+вимоги|загальні вимоги[^\n]*|обов['’]язково\s*:|що (?:для нас )?важливо|у (?:вас|тебе) мають бути|ця роль для тебе, якщо[^\n]*|які навички[^\n]*важливі[^\n]*|шукаємо\s*:?\s*$)|(?:твій|ваш|ти|ви|тво[яє]|ваш[ае])\s+(?:досвід|навички|профіль)|(?:досвід|навички)[^.\n]*(?:ми шукаємо|нам потрібн)[^.\n]*:\s*$|(?:ти|ви) (?:можеш|можете) претендувати[^\n]*:\s*$|від (?:кандидата|тебе|вас)(?=[\s:]|$)|ідеальний кандидат|ти нам підходиш|наш метч)/i;
+  const nextHeadingRegex = /^[#*_•–—\s-]*(?:(?:preferred|bonus|nice[- ]to[- ]have)(?:\s+(?:qualifications|skills))?(?=[\s:*]|$)|benefits|what we offer|we offer|perks|compensation|working conditions|recruitment process|selection process|about (?:us|the team|the company|the client|the product|our customer)|why (?:join|you)|other benefits|perks (?:&|and) benefits|recruitment stages|твої майбутні виклики|які задачі чекають|що компанія гарантує|що ви у нас знайдете|що дає ця позиція|що пропонуємо|як відгукнутися|чому ми|наші цінності|робитимеш|що ви робитимете|на практиці|буде (?:суттєвою |великою )?(?:перевагою|плюсом)|would be a plus|(?:your )?tasks\s*:?\s*$|(?:your )?responsibilities|what you(?:['’]ll|\s+will)? (?:do|be doing|be working)|how (?:to apply|we hire)|interview process|equal opportunit|will (?:definitely )?be a plus|what['’]s in it for you|you will be involved|обов['’]язки|(?:що )?(?:ми )?пропонуємо|про нас|про компанію|про про[єе]кт|буде (?:плюсом|перевагою)|у цій ролі ти)/i;
+  // Weak end headings must look like a heading (only the keyword, or a line ending with a colon),
+  // so a list line like "Бажано знання SQL" does not end the section.
+  const weakEndRegex = /^[#*_•–—\s-]*(?:бажано|бажані|умови(?:\s+роботи)?|переваги|бонуси|що (?:ти|ви) (?:отримаєш|отримаєте)|чим (?:тобі |вам )?(?:доведеться|прийдеться|займатимешся|займатиметесь)|завдання|задачі|що (?:потрібно|доведеться) (?:буде )?робити|відповідальність)(?:\s*[:*]*\s*$|[^\n]*:\s*$)/i;
+  const isHeadingLike = (re, line) => re.test(line) && (line.length < 80 || /^[^:]{0,60}:/.test(line));
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (startIndex === -1) {
-      if (reqHeadingRegex.test(line) && line.length < 80) {
+      if (isHeadingLike(reqHeadingRegex, line)) {
         startIndex = i;
       }
     } else {
-      if (nextHeadingRegex.test(line) && line.length < 80) {
+      if ((nextHeadingRegex.test(line) || weakEndRegex.test(line)) && line.length < 80) {
         endIndex = i;
         break;
       }
