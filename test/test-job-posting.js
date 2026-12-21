@@ -241,6 +241,17 @@ function createMockFetch() {
     assert.strictEqual(extractRequirements("Location: Remote\nYour expertise:\n3+ years Go\nWill definitely be a plus:\nK8s"), "Your expertise:\n3+ years Go");
     // a bullet that merely mentions a word is not a heading
     assert.strictEqual(extractRequirements("Вимоги:\n- пишемо про нас у блог щотижня, і це важливо для команди\nкінець"), "Вимоги:\n- пишемо про нас у блог щотижня, і це важливо для команди\nкінець");
+    // more Ukrainian heading variants (bold <p>, <br>-separated, bullet list under a differently worded heading)
+    const { htmlToPlainText } = require("../server/job-posting.js");
+    const cut = (h) => extractRequirements(htmlToPlainText(h));
+    assert.strictEqual(cut("<p><strong>Технічні вимоги:</strong></p><ul><li>Go 3+ роки</li></ul><p><strong>Умови роботи:</strong></p><ul><li>Гнучкий графік</li></ul>"), "Технічні вимоги:\n\n• Go 3+ роки");
+    assert.strictEqual(cut("Про проєкт<br>Опис<br><br>Необхідні навички:<br>• SQL<br>• Python<br><br>Бажано:<br>• Docker<br>Ми пропонуємо:<br>• Відпустка"), "Необхідні навички:\n• SQL\n• Python");
+    assert.strictEqual(cut("<p>Ми шукаємо людину, яка:</p><ul><li>знає Java</li></ul><p>Що ти отримаєш</p><ul><li>Бонуси</li></ul>"), "Ми шукаємо людину, яка:\n\n• знає Java");
+    assert.strictEqual(cut("<h3>Від кандидата</h3><p>Досвід 2+ роки</p><h3>Переваги</h3><p>Страхування</p>"), "Від кандидата\n\nДосвід 2+ роки");
+    // negative: only benefits / about sections, no requirements heading
+    assert.strictEqual(cut("<p>Про компанію</p><p>Ми продуктова команда.</p><p>Умови роботи:</p><ul><li>Гнучкий графік</li></ul><p>Що ти отримаєш</p><p>Страхування</p>"), null);
+    // a plain intro sentence is not a heading
+    assert.strictEqual(cut("<p>Шукаємо розробника у команду.</p><p>Обов'язки</p><p>Писати код</p>"), null);
   }
   const fetchImpl = createMockFetch();
 
