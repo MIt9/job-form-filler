@@ -241,6 +241,52 @@ function createMockFetch() {
     assert.strictEqual(extractRequirements("Location: Remote\nYour expertise:\n3+ years Go\nWill definitely be a plus:\nK8s"), "Your expertise:\n3+ years Go");
     // a bullet that merely mentions a word is not a heading
     assert.strictEqual(extractRequirements("Вимоги:\n- пишемо про нас у блог щотижня, і це важливо для команди\nкінець"), "Вимоги:\n- пишемо про нас у блог щотижня, і це важливо для команди\nкінець");
+    // more Ukrainian heading variants (bold <p>, <br>-separated, bullet list under a differently worded heading)
+    const { htmlToPlainText } = require("../server/job-posting.js");
+    const cut = (h) => extractRequirements(htmlToPlainText(h));
+    assert.strictEqual(cut("<p><strong>Технічні вимоги:</strong></p><ul><li>Go 3+ роки</li></ul><p><strong>Умови роботи:</strong></p><ul><li>Гнучкий графік</li></ul>"), "Технічні вимоги:\n\n• Go 3+ роки");
+    assert.strictEqual(cut("Про проєкт<br>Опис<br><br>Необхідні навички:<br>• SQL<br>• Python<br><br>Бажано:<br>• Docker<br>Ми пропонуємо:<br>• Відпустка"), "Необхідні навички:\n• SQL\n• Python");
+    assert.strictEqual(cut("<p>Ми шукаємо людину, яка:</p><ul><li>знає Java</li></ul><p>Що ти отримаєш</p><ul><li>Бонуси</li></ul>"), "Ми шукаємо людину, яка:\n\n• знає Java");
+    assert.strictEqual(cut("<h3>Від кандидата</h3><p>Досвід 2+ роки</p><h3>Переваги</h3><p>Страхування</p>"), "Від кандидата\n\nДосвід 2+ роки");
+    // negative: only benefits / about sections, no requirements heading
+    assert.strictEqual(cut("<p>Про компанію</p><p>Ми продуктова команда.</p><p>Умови роботи:</p><ul><li>Гнучкий графік</li></ul><p>Що ти отримаєш</p><p>Страхування</p>"), null);
+    // English headings, typographic apostrophe, prefix words
+    assert.strictEqual(extractRequirements("What we expect from you:\n— Go\n– SQL\nWe offer:\nTea"), "What we expect from you:\n— Go\n– SQL");
+    assert.strictEqual(extractRequirements("Who we’re looking for:\n• Go\nWorking Conditions\nTea"), "Who we’re looking for:\n• Go");
+    assert.strictEqual(extractRequirements("Who we're looking for:\n• Go\nRecruitment Process\nCall"), "Who we're looking for:\n• Go");
+    assert.strictEqual(extractRequirements("Essential Requirements:\n• Go\nBenefits\nTea"), "Essential Requirements:\n• Go");
+    assert.strictEqual(extractRequirements("Mandatory skills:\n• Go\nPerks\nTea"), "Mandatory skills:\n• Go");
+    // Ukrainian: experience/skills headings, "you may apply if"
+    assert.strictEqual(extractRequirements("Досвід та навички, які ми шукаємо:\n• Go\nПереваги:\nЧай"), "Досвід та навички, які ми шукаємо:\n• Go");
+    assert.strictEqual(extractRequirements("Твій досвід та навички:\n• Go\nБонуси\nЧай"), "Твій досвід та навички:\n• Go");
+    assert.strictEqual(extractRequirements("Ви можете претендувати на вакансію, якщо:\n• Go\nУмови:\nЧай"), "Ви можете претендувати на вакансію, якщо:\n• Go");
+    assert.strictEqual(extractRequirements("Ти можеш претендувати на роль, якщо:\n• Go"), "Ти можеш претендувати на роль, якщо:\n• Go");
+    // heading and text on the same line, bullet-prefixed heading
+    assert.strictEqual(extractRequirements("Інтро\nЩо ми очікуємо: від тебе досвід розробки на Go понад три роки та знання SQL і Docker\n• Kafka"), "Що ми очікуємо: від тебе досвід розробки на Go понад три роки та знання SQL і Docker\n• Kafka");
+    assert.strictEqual(extractRequirements("— Що ми очікуємо:\n— Go"), "— Що ми очікуємо:\n— Go");
+    // weak end headings must be heading-shaped
+    assert.strictEqual(extractRequirements("Вимоги:\n\nБажано знання SQL\n• Go"), "Вимоги:\n\nБажано знання SQL\n• Go");
+    assert.strictEqual(extractRequirements("Вимоги:\n• Go\nБажано:\n• SQL"), "Вимоги:\n• Go");
+    assert.strictEqual(extractRequirements("Вимоги:\n• Go\nБажано\n• SQL"), "Вимоги:\n• Go");
+    // non-breaking spaces inside the heading, uppercase, extra words
+    assert.strictEqual(extractRequirements("КОГО\u00a0МИ\u00a0ЗАРАЗ\u00a0ШУКАЄМО\n• Go\nПереваги:\nЧай"), "КОГО МИ ЗАРАЗ ШУКАЄМО\n• Go");
+    assert.strictEqual(extractRequirements("What we are looking for\n• Go\nWhat you will do\nCode"), "What we are looking for\n• Go");
+    assert.strictEqual(extractRequirements("You are a great fit if you have:\n• Go\nNice to have:\n• SQL"), "You are a great fit if you have:\n• Go");
+    assert.strictEqual(extractRequirements("Qualifications\n• Go\nEqual opportunities employer"), "Qualifications\n• Go");
+    assert.strictEqual(extractRequirements("Обов’язкові вимоги\n• Go\nБуде перевагою\n• SQL"), "Обов’язкові вимоги\n• Go");
+    assert.strictEqual(extractRequirements("Що для нас важливо:\n• Go\nЩо ми пропонуємо:\nЧай"), "Що для нас важливо:\n• Go");
+    // perk bullets that mention skills/requirements words are not a requirements start
+    const perks = "• Career support: mentoring, courses and your skills growth\n• Legal assistance\n• Professional development: required skills training budget for every colleague here\nWhy choose us?\nWhat makes you a great fit:\n• Go\n• SQL";
+    assert.strictEqual(extractRequirements(perks), "What makes you a great fit:\n• Go\n• SQL");
+    assert.strictEqual(extractRequirements("• Legal assistance\n• Medical insurance"), null);
+    assert.strictEqual(extractRequirements("We expect that you:\n• Go\nWe offer\nTea"), "We expect that you:\n• Go");
+    assert.strictEqual(extractRequirements("What you have:\n• Go\nPerks\nTea"), "What you have:\n• Go");
+    assert.strictEqual(extractRequirements("Що ми чекаємо від кандидата:\n• Go\nУмови:\nЧай"), "Що ми чекаємо від кандидата:\n• Go");
+    assert.strictEqual(extractRequirements("Що ми чекаю від тебе\n• Go"), "Що ми чекаю від тебе\n• Go");
+    // soft hyphens and zero-width characters inside a heading
+    assert.strictEqual(extractRequirements("Ви\u00adмо\u00adги:\n• Go\nBen\u200befits\nTea"), "Вимоги:\n• Go");
+    // a plain intro sentence is not a heading
+    assert.strictEqual(cut("<p>Шукаємо розробника у команду.</p><p>Обов'язки</p><p>Писати код</p>"), null);
   }
   const fetchImpl = createMockFetch();
 
