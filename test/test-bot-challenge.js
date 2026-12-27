@@ -30,7 +30,7 @@ console.log("▶ Testing bot-challenge detection...");
   // 403 challenge on a generic URL (goes through resolveApplyUrl, html preloaded).
   await assert.rejects(
     getJobPosting("https://career.example.com/apply", { fetchImpl: (u) => respond(403, CHALLENGE, String(u)) }),
-    (err) => err.code === "BOT_CHALLENGE" && /open_job_url/.test(err.message)
+    (err) => err.code === "BOT_CHALLENGE" && /do not bypass/.test(err.message) && !/open_job_url/.test(err.message)
   );
   // Redirect chain ending on a challenge (Working Nomads /job/go/ -> employer).
   await assert.rejects(
@@ -39,7 +39,7 @@ console.log("▶ Testing bot-challenge detection...");
     }),
     (err) => err.code === "BOT_CHALLENGE" && err.message.includes("career.example.com")
   );
-  console.log("✔ getJobPosting: challenge -> BOT_CHALLENGE error with open_job_url hint");
+  console.log("✔ getJobPosting: challenge -> BOT_CHALLENGE error says do not bypass");
 
   const ok = await getJobPosting("https://jobs.example.com/x", { fetchImpl: (u) => respond(200, NORMAL, String(u)) });
   assert.strictEqual(ok.source, "generic");

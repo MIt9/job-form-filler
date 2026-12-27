@@ -1167,8 +1167,8 @@ function isBotChallengeHtml(html) {
 
 function botChallengeError(url) {
   const err = new Error(
-    `Bot challenge (Cloudflare) at ${url}: the page cannot be read over plain HTTP, so no posting text was extracted. ` +
-      "Open it in the user's Chrome with open_job_url and read it there (get_active_job_form); do not draft answers from this result."
+    `UNREAD: Cloudflare challenge at ${url}, do not bypass. No posting text was extracted; ` +
+      "do not draft answers from this result."
   );
   err.code = "BOT_CHALLENGE";
   return err;
